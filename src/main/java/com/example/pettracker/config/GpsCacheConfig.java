@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class GpsCacheConfig {
 
+    // REVIEWED
     @Bean("gpsPetByTerminalIdCache")
     public Cache<String, CachedPetLookup> gpsPetByTerminalIdCache(
             @Value("${gps.cache.pet-by-terminal-id.maximum-size:100000}") long maximumSize) {

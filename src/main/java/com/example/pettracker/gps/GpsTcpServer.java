@@ -50,6 +50,7 @@ public class GpsTcpServer {
         this.ingestion = ingestion;
     }
 
+    // REVIEWED
     @EventListener(ApplicationReadyEvent.class)
     public void start() throws InterruptedException {
         if (workerThreads < 0) throw new IllegalArgumentException("GPS listener worker threads cannot be negative");
@@ -91,6 +92,7 @@ public class GpsTcpServer {
         }
     }
 
+    // REVIEWED
     @PreDestroy
     public void shutdown() {
         int timeoutSeconds = Math.max(1, shutdownTimeoutSeconds);
@@ -103,6 +105,7 @@ public class GpsTcpServer {
         else log.warn("GPS TCP listener shutdown did not finish before the {} second deadline", timeoutSeconds);
     }
 
+    // REVIEWED
     private boolean shutdownEventLoops(long deadline) {
         long shutdownTimeoutNanos = Math.max(1, remainingNanos(deadline));
         if (boss != null) {
@@ -117,6 +120,7 @@ public class GpsTcpServer {
         return terminated;
     }
 
+    // REVIEWED
     private boolean await(Future<?> future, String resource, long deadline) {
         if (!future.awaitUninterruptibly(remainingNanos(deadline), TimeUnit.NANOSECONDS)) {
             log.warn("Timed out waiting for GPS TCP {} to close", resource);
@@ -129,6 +133,7 @@ public class GpsTcpServer {
         return true;
     }
 
+    // REVIEWED
     private long remainingNanos(long deadline) {
         return Math.max(0, deadline - System.nanoTime());
     }

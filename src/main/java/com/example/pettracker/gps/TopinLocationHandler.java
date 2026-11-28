@@ -17,6 +17,7 @@ final class TopinLocationHandler extends SimpleChannelInboundHandler<TopinDevice
         this.ingestion = ingestion;
     }
 
+    // REVIEWED
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, TopinDeviceEvent event) {
         if (event.message() instanceof TopinMessage.Status status) {

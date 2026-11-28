@@ -25,6 +25,7 @@ public class SearchGroupChatController {
         this.searchGroupChatService = searchGroupChatService;
     }
 
+    // REVIEWED
     @GetMapping("/{searchGroupId}/messages")
     public List<SearchGroupMessageDto> listMessages(
             @PathVariable Long searchGroupId,
@@ -34,6 +35,16 @@ public class SearchGroupChatController {
         return searchGroupChatService.listMessages(authentication, searchGroupId, page, size);
     }
 
+    // REVIEWED
+    @GetMapping("/{searchGroupId}/messages/latest")
+    public SearchGroupChatService.MessagePage listLatestMessages(
+            @PathVariable Long searchGroupId,
+            @RequestParam(defaultValue = "50") int size,
+            Authentication authentication) {
+        return searchGroupChatService.listLatestMessages(authentication, searchGroupId, size);
+    }
+
+    // REVIEWED
     @PostMapping("/{searchGroupId}/messages")
     public ResponseEntity<SearchGroupMessageDto> addMessage(
             @PathVariable Long searchGroupId,

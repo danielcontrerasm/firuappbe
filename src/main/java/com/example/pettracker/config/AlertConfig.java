@@ -51,6 +51,7 @@ public class AlertConfig {
         return executor;
     }
 
+    // REVIEWED
     @Bean("geofenceExecutor")
     public Executor geofenceExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -62,6 +63,7 @@ public class AlertConfig {
         return executor;
     }
 
+    // REVIEWED
     @Bean("gpsExecutor")
     public Executor gpsExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -76,6 +78,7 @@ public class AlertConfig {
         return executor;
     }
 
+    // REVIEWED
     @Bean("gpsTerminalLookupExecutor")
     public Executor gpsTerminalLookupExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();

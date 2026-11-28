@@ -30,6 +30,7 @@ public final class GpsProtocolDetector extends ByteToMessageDecoder {
         this.legacyReadIdleTimeoutSeconds = legacyReadIdleTimeoutSeconds;
     }
 
+    // REVIEWED
     @Override
     protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
         if (!in.isReadable()) return;

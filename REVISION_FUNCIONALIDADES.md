@@ -39,6 +39,7 @@ Los requisitos de cada etapa están en el [catálogo de requisitos funcionales](
 
 - [ ] Carga de la lista de mascotas
 - [ ] Carga del perfil de cada mascota
+- [x] Bloqueo de borrado de mascotas con grupos o registros dependientes. Se conserva el registro y se devuelve HTTP 409.
 
 #### Acceso compartido y temporal
 
@@ -46,12 +47,12 @@ Los requisitos de cada etapa están en el [catálogo de requisitos funcionales](
 
 #### Dispositivos GPS e ingestión
 
-- [x] Ingesta y carga de datos GPS — revisión estática; hallazgos documentados; carga y validación con BD pendientes
-- [ ] Manejo de ejecuciones concurrentes de GPS
+- [x] Ingesta y carga de datos GPS con pruebas de admisión, protocolos y ACK. Validación con dispositivos y carga real pendiente.
+- [x] Manejo de ejecuciones concurrentes de GPS. FIFO y paralelismo comprobados en ambos modos dentro de una instancia; faltan varias réplicas y carga real.
 
 #### Ubicaciones e informes
 
-- [ ] Creación y persistencia de ubicaciones
+- [x] Creación y persistencia de ubicaciones GPS y manuales. Comprobados rechazo HTTP 400, consulta del collar y migración en PostgreSQL.
 - [ ] Carga de rutas para ventanas de 10 minutos y 3 horas
 - [ ] Carga de la ruta del día
 - [ ] Cálculo y carga de recorridos diarios y semanales
@@ -60,19 +61,20 @@ Los requisitos de cada etapa están en el [catálogo de requisitos funcionales](
 #### Geocercas y alertas
 
 - [ ] Creación, consulta y actualización de geocercas
+- [x] Reintento de evaluación por saturación tras guardar GPS, con ACK positivo y una sola escritura.
 
 #### Grupos de búsqueda
 
-- [ ] Mascotas perdidas y grupos de búsqueda
-- [x] Creación de grupos de voluntarios — inspección de código; falta validación manual del flujo
-- [x] Incorporación a un grupo — implementación y pruebas unitarias de servicio revisadas; validación HTTP/manual y concurrencia pendientes
-- [x] Agregar/invitar un voluntario a un grupo — revisión estática de permisos, grupo cerrado, miembros revocados y notificación; validación HTTP/manual pendiente
-- [x] Eliminar un voluntario de un grupo — revisión estática de permisos, protección del creador y revocación; validación HTTP/manual pendiente
-- [x] Solicitud de reingreso a un grupo — implementación y pruebas unitarias de servicio revisadas; validación HTTP/manual y concurrencia pendientes
+- [x] Crear, editar, cerrar y reabrir grupos — permisos, validación y cuota revisados. Queda la comprobación manual por rol.
+- [x] Unión directa y salida voluntaria — ambas cubiertas por pruebas de servicio. La unión también tiene cobertura HTTP.
+- [x] Alta de voluntarios por el gestor y revocación — protección del creador, búsqueda de candidatos y restricciones de grupo cerrado revisadas.
+- [x] Reingreso tras una expulsión — recorrido privado probado por HTTP contra PostgreSQL desde la revocación hasta la aprobación. El rechazo tiene cobertura de servicio.
+- [ ] Completar la prueba manual por rol y decidir las reglas pendientes de invitaciones, visibilidad y reintentos de reingreso.
 
 #### Chat de búsqueda
 
-- [ ] Enviar mensajes a un grupo de voluntarios
+- [x] Leer el historial y enviar mensajes — autorización, grupo cerrado, orden y última página cubiertos por pruebas de servicio, HTTP y JavaScript.
+- [ ] Validar el chat en navegador con dos sesiones y operaciones simultáneas.
 
 #### Paseadores y paseos
 
@@ -82,6 +84,7 @@ Los requisitos de cada etapa están en el [catálogo de requisitos funcionales](
 #### Notificaciones
 
 - [ ] Notificaciones: correo, SMS, WhatsApp y WebSocket
+- [x] Eventos de grupos y alertas a sus miembros — arranque, destinatarios, deduplicación y resumen para teléfono cubiertos por pruebas. Falta comprobar la entrega con proveedores.
 
 #### Administración y panel
 
@@ -98,7 +101,7 @@ Para cada elemento anterior, documentar el recorrido de usuario/API, las clases 
 
 ## Revisión: creación de grupos de voluntarios
 
-**Estado:** implementación inspeccionada; faltan validación manual con usuario y base de datos.
+**Estado:** recorrido de creación, membresía y chat revisado y con pruebas automatizadas. Quedan validaciones manuales y decisiones de producto detalladas abajo.
 
 ### Recorrido actual
 
@@ -106,29 +109,28 @@ Para cada elemento anterior, documentar el recorrido de usuario/API, las clases 
 2. El navegador envía `POST /api/search-groups` como JSON.
 3. El controlador exige usuario autenticado, busca la mascota y permite crear el grupo al dueño de la mascota o a un administrador.
 4. `VolunteerService` aplica el límite de grupos del plan, normaliza visibilidad, guarda el grupo y agrega al creador como miembro activo.
-5. Si se envían IDs de voluntarios, el servicio los agrega y les envía notificación. El formulario web actual no envía esos IDs.
-6. Tras guardar, intenta notificar a voluntarios; se devuelve el grupo creado con HTTP 201.
+5. La API permite que un administrador incluya IDs de voluntarios al crear el grupo. El formulario web permite altas por ID desde el grupo ya creado.
+6. La API devuelve HTTP 201. Un listener asíncrono consulta y avisa a los miembros activos después del commit.
 
 ### Código y datos involucrados
 
 - Controlador: `SearchGroupController` (`POST /api/search-groups`, JSON o multipart).
 - Lógica: `VolunteerService.createSearchGroupForLostPet`.
-- Entidad/repositorio: `SearchGroup`, `SearchGroupRepository`, y membresías `Volunteer`/`VolunteerRepository`.
+- Entidades y repositorios: `SearchGroup`, `Volunteer`, `VolunteerRejoinRequest` y `SearchGroupMessage`, con sus repositorios. `SearchGroupMapper` obtiene por lote el estado de membresía del usuario y los conteos del listado.
 - Límite de creación: `PlanPolicy.searchGroups`.
 - Interfaz actual: `searchGroupForm` en `static/index.html` y `createSearchGroup` en `static/app.js`.
-- Esquema vigente: `search_group` y `volunteer`.
+- Esquema vigente: `search_group`, `volunteer`, `volunteer_rejoin_requests` y `search_group_messages`.
 
 ### Hallazgos y decisiones
 
-- **Decisión:** se permite crear grupos para mascotas aunque no estén marcadas como `LOST`; el grupo de voluntarios no exige ese estado.
-- El backend exige un nombre no vacío de hasta 255 caracteres y lo recorta. La visibilidad se normaliza y limita a `PRIVATE` o `PUBLIC`.
-- `status` es el estado del grupo, no de la mascota. Al crear, siempre es `ACTIVE`; al actualizar, solo se acepta `ACTIVE` o `CLOSED`, y solo el creador puede cambiarlo.
-- **Decisión implementada:** quien crea el grupo siempre queda como miembro activo. `Volunteer` es la única fuente de verdad para membresías; `SearchGroup.volunteers` fue eliminado y el mapper obtiene miembros y conteos desde `VolunteerRepository`.
+- **Decisión:** se permite crear grupos para mascotas de cualquier estado, incluido `LOST`.
+- El backend valida y recorta el nombre del grupo al crear y editar. También comprueba los límites de longitud de la descripción, otros campos y el nombre de archivo de imagen. La visibilidad admite `PRIVATE` o `PUBLIC`. La cuota se verifica tras bloquear la fila del usuario creador.
+- `status` representa el ciclo de vida del grupo. Se inicializa en `ACTIVE` y el creador puede cambiarlo entre `ACTIVE` y `CLOSED`.
+- **Decisión implementada:** quien crea el grupo siempre queda como miembro activo. `Volunteer` es la fuente de verdad para membresías y reemplaza la relación anterior `SearchGroup.volunteers`.
+- `schema.sql` consolida las membresías duplicadas, restaura las membresías activas de creadores existentes y marca sus solicitudes pendientes como aprobadas. Los índices únicos cubren la pareja usuario/grupo y una solicitud `PENDING` por membresía. Al incorporar `revoked`, las bajas históricas quedan clasificadas como revocadas.
+- Las nuevas creaciones guardan el teléfono del líder cuando la solicitud lo indica de forma explícita. Queda por decidir la exposición de los contactos guardados.
+- El borrado de una mascota con grupos vinculados devuelve HTTP 409. Los conflictos de integridad al borrar mascotas o cuentas de paseadores también devuelven HTTP 409. La política de borrado o conservación del historial sigue pendiente.
 - **Pendiente de migración física:** `schema.sql` ya no crea `searchgroup_volunteers`, pero tampoco contiene un `DROP TABLE` para instalaciones existentes. La tabla antigua puede seguir en bases ya inicializadas; confirmar si se conserva temporalmente o se elimina mediante una migración explícita.
-- La notificación de creación se publica después de guardar el grupo y sus membresías; un listener asíncrono consulta y notifica únicamente a miembros activos de ese grupo.
-- Los eventos de geocerca ya se enviaban desde `GeofencingService` a otro bean con `@Async`. Ahora ese servicio notifica únicamente membresías activas de grupos activos asociados a la mascota.
-- Al marcar una mascota como perdida, antes solo se notificaba al dueño. Ahora también se notifica de forma asíncrona a los miembros activos de sus grupos activos.
-- El aviso al dueño cuando alguien se une al grupo ahora se publica después del commit y lo procesa un listener asíncrono separado; ya no depende de una llamada interna a un método `private @Async`.
 
 ### ¿Para qué serviría el estado del grupo?
 
@@ -136,20 +138,40 @@ Para cada elemento anterior, documentar el recorrido de usuario/API, las clases 
 
 Un estado de grupo puede servir para cerrar o archivar una coordinación cuando termina (por ejemplo, búsqueda finalizada, cancelada o duplicada), aunque la mascota siga existiendo y el historial del grupo deba conservarse. Como ahora se permitirá crear grupos para mascotas no perdidas, el estado de la mascota no alcanza para representar el ciclo de vida de cada grupo.
 
-**Decisión aprobada:** crear todos los grupos como `ACTIVE`; solo el creador puede cambiar su estado a `CLOSED`. Los grupos cerrados conservan el historial, salen del descubrimiento y no aceptan nuevas membresías ni mensajes. Los miembros autorizados todavía pueden leer mensajes anteriores. Solo el creador puede reabrirlos (`ACTIVE`). No se ofrece selector de estado durante la creación.
+**Decisión aprobada:** el creador puede cerrar el grupo para retirarlo del descubrimiento público y suspender nuevas membresías y mensajes. Los miembros activos y los administradores todavía lo ven en el listado general. El historial se conserva para usuarios autorizados. El creador puede reabrir el grupo.
 
-### Validación manual pendiente
+### Incorporación, salida y reingreso
 
-- [ ] Dueño crea grupo para su mascota perdida y recibe HTTP 201.
-- [ ] Usuario no dueño recibe rechazo al intentar crear grupo para mascota ajena.
-- [ ] Administrador puede crear grupo para mascota ajena.
-- [ ] Verificar que se permite crear el grupo para una mascota que no está marcada como perdida.
-- [ ] Verificar que el backend rechaza nombres vacíos/ausentes, visibilidad inválida y límite de grupos del plan.
-- [ ] Confirmar que el creador siempre queda como miembro activo y revisar las notificaciones al crear el grupo.
-- [ ] Confirmar que solo miembros activos del grupo reciben la notificación de creación.
-- [ ] Confirmar que alertas de geocerca y eventos de mascota perdida llegan a miembros activos de grupos activos relacionados con esa mascota.
-- [ ] Confirmar que solo el creador puede cerrar/reabrir y que un grupo cerrado no se descubre, no acepta nuevos miembros ni mensajes.
-- [ ] Confirmar que miembros autorizados conservan lectura del historial del chat.
+- `POST /api/search-groups/{id}/join` devuelve HTTP 201 al crear o reactivar una membresía, HTTP 200 si ya está activa y HTTP 202 si el miembro revocado registra o reutiliza una solicitud pendiente. Para un usuario ajeno a un grupo privado, devuelve HTTP 404 incluso si el grupo está cerrado.
+- Salir conserva la fila de membresía para permitir un retorno directo a un grupo público activo. En un grupo privado, el gestor puede volver a agregar a quien salió voluntariamente. Una expulsión marca la membresía como revocada y requiere solicitud incluso en un grupo público. El creador se mantiene activo.
+- **Reingreso a grupos** usa `GET /api/search-groups/my/rejoin-options`. Lista las membresías revocadas del usuario autenticado en grupos activos con `groupId`, `groupName` y `pendingRequestId`. El miembro puede solicitar el retorno aunque ya no pueda consultar el detalle privado.
+- Solo el creador consulta y resuelve las solicitudes de su grupo. Aprobar reactiva la membresía y exige un grupo abierto. Rechazar conserva la revocación. Después de decidir, el panel vuelve a mostrar las solicitudes pendientes. Si el grupo está cerrado, las solicitudes ofrecen solo el rechazo.
+- El panel muestra acciones según el rol, la membresía y el estado del grupo. La búsqueda de candidatos por nombre/correo es exclusiva de administradores y excluye miembros activos o revocados. El alta por ID está disponible para los gestores.
+
+### Chat, interfaz y notificaciones
+
+- El chat conserva sus permisos de lectura para miembros activos, dueño, creador y administradores. El envío toma el mismo bloqueo del grupo que el cierre y los cambios de membresía para comprobar el acceso y el estado antes de guardar. El historial ordena por fecha e ID.
+- `GET /api/search-groups/{id}/messages/latest` devuelve `page` y `messages` con los mismos límites que el historial. El panel abre la última página al consultar el chat y después de enviar. Si el mensaje guardado queda fuera de esa página, el panel lo muestra como confirmación.
+- El refresco automático de la bandeja de paseos conserva los borradores del panel de grupos. Las cargas de listados descartan respuestas de refrescos anteriores. El chat conserva el orden de solicitudes por grupo y verifica la sesión antes de renderizar en la tarjeta actual, incluso si la tarjeta se reemplazó durante la consulta.
+- Los eventos de creación, unión, alta y reingreso usan listeners asíncronos `AFTER_COMMIT` con `REQUIRES_NEW`. El registro de estos listeners se comprobó con Spring. El aviso de unión se dirige al dueño y la solicitud al creador. La decisión se envía al solicitante.
+- Al marcar una mascota como perdida se genera el aviso de pérdida del dueño. Las alertas de pérdida y geocerca dirigidas a grupos activos se agrupan por usuario con membresía activa. Cuando el texto con los nombres de grupos excede 640 unidades UTF-16, se usa un resumen para el canal telefónico y se conserva el detalle en el correo.
+
+### Validación ejecutada
+
+- [x] Suite completa de Gradle con PostgreSQL/PostGIS desechable. Pasaron 191 pruebas. La integración HTTP cubrió creación de grupo público, unión inicial, expulsión, cambio a privado, opciones de reingreso, reintento, denegación del intento de aprobación por otro usuario y aprobación por el creador. También comprobó la paginación del chat. [PettrackerApplicationTests.java](src/test/java/com/example/pettracker/PettrackerApplicationTests.java)
+- [x] Pruebas de servicio/controlador de la cuota, entradas inválidas, membresía, grupo cerrado, registro de listeners, deduplicación de alertas y errores de borrado. [VolunteerServiceTest.java](src/test/java/com/example/pettracker/service/VolunteerServiceTest.java), [SearchGroupControllerTest.java](src/test/java/com/example/pettracker/controller/SearchGroupControllerTest.java), [SearchGroupChatServiceTest.java](src/test/java/com/example/pettracker/service/SearchGroupChatServiceTest.java), [VolunteerNotificationServiceTest.java](src/test/java/com/example/pettracker/service/VolunteerNotificationServiceTest.java), [GroupDeletionGuardTest.java](src/test/java/com/example/pettracker/service/GroupDeletionGuardTest.java)
+- [x] Dos ejecuciones del bloque de actualización de membresías sobre una base desechable para comprobar la migración de creadores. Se probaron además las consultas JPA de reingreso, paginación y conteo de miembros en PostgreSQL. [schema.sql](src/main/resources/schema.sql)
+- [x] Siete pruebas de JavaScript con `node --test src/test/js/search-groups.test.cjs`. Cubren borradores durante sondeo, respuestas fuera de orden, resultados de otra sesión, reemplazo de tarjetas y confirmación del mensaje que inaugura una página. [search-groups.test.cjs](src/test/js/search-groups.test.cjs)
+
+### Validación y decisiones pendientes
+
+- [ ] Validar el navegador con sesiones de dueño, administrador y voluntario. Incluir creación para mascotas en ambos estados, permiso de administrador para mascotas ajenas, alta por ID, salida y revocación, reapertura, historial cerrado y decisiones de reingreso.
+- [ ] Medir concurrencia real con transacciones independientes. Probar dos altas simultáneas, solicitudes duplicadas, cierre concurrente con un envío y el límite de creación con varias solicitudes.
+- [ ] Comprobar entregas con SMTP, SMS y WhatsApp configurados. Evaluar recuperación ante fallos de proveedor o del proceso. Los avisos actuales son asíncronos y carecen de reintento persistente.
+- [ ] Definir consentimiento/invitación para grupos privados, reglas de reintento tras rechazo y consulta del resultado por el solicitante dentro de la aplicación.
+- [ ] Alinear descubrimiento, gestión y lista de miembros para un dueño sin membresía cuando un administrador creó el grupo. Revisar la acción de retirar que puede mostrarse para la fila del creador en ese caso.
+- [ ] Definir la visibilidad del contacto del líder y del enlace de WhatsApp para usuarios externos, incluidos los datos de contacto guardados antes de este cambio.
+- [ ] Comprobar navegación con un número exacto de páginas completas en descubrimiento y reingreso. El botón Siguiente todavía puede volver a la última página llena cuando la siguiente está vacía.
 
 ### Proyecto separado
 
@@ -157,37 +179,39 @@ Un estado de grupo puede servir para cerrar o archivar una coordinación cuando 
 
 ## Revisión: ingesta GPS
 
-**Estado:** correcciones de implementación aplicadas para consulta de terminal, ACK, colas, validación y orden de posiciones. No se ejecutaron pruebas en este turno; saturación, PostgreSQL real, cierre bajo carga y compatibilidad por modelo de dispositivo siguen pendientes.
+**Estado:** admisión, ACK, orden por terminal, fechas manuales y reintento de geocercas revisados. Quedan pendientes pruebas de saturación sostenida, apagado bajo carga, varias réplicas y compatibilidad con rastreadores físicos.
 
 ### Recorrido actual
 
-1. `GpsTcpServer` acepta conexiones Netty y `GpsProtocolDetector` selecciona Topin o el flujo V41/JT808/ASCII.
-2. Los terminales asociados se precargan en caché durante el inicio. JT808 resuelve un cache miss con un executor limitado y procesa la respuesta al terminar la consulta. Topin consulta solo la caché y falla cerrado durante el miss mientras programa la recarga; ese primer login puede requerir reconexión.
-3. La persistencia se delega al executor GPS o a la cola opcional en memoria. JT808, Topin y ASCII esperan el resultado antes de enviar un ACK positivo para una posición; fallos de escritura o capacidad lo retienen. Tramas descartadas deliberadamente por validación/orden se reconocen para evitar reintentos inútiles.
-4. `GpsIngestionService` valida fix GPS, coordenadas, antigüedad y orden estricto contra la última ubicación guardada. Solo después guarda `Location` y solicita evaluación de geocerca.
-5. Los límites por defecto son 10 minutos de antigüedad y 5 minutos futuros; el chequeo de timestamp y coordenadas es común a V41, Topin y ASCII.
+1. Netty detecta Topin o V41/JT808/ASCII. La caché de terminales se precarga; cuando falta una entrada, el lookup se ejecuta fuera de Netty. Topin espera el primer resultado, procesa los paquetes en cola y restaura el valor previo de `autoRead` al terminar los logins pendientes.
+2. La ingesta procesa FIFO por terminal tanto con el executor directo como con la cola opcional. Terminales distintos pueden avanzar en paralelo con varios workers. JT808 encola la posición antes de resolver el terminal.
+3. Se validan fix, coordenadas, ventanas de 10 min de antigüedad y 5 min de adelanto por defecto y orden respecto del último punto identificado como collar. La API manual devuelve 400 para fechas futuras. Los registros anteriores a la migración permanecen en el historial y quedan fuera del control de orden.
+4. Los ACK de posición aplicables siguen el resultado de persistencia o descarte deliberado. Si falla el guardado o se satura la cola GPS, se responde con fallo JT808 o se omite el ACK positivo Topin/ASCII. El listener Topin independiente envía directamente sus ACK de posición.
+5. Tras guardar el punto de collar se solicita geocerca. Si el executor rechaza el trabajo, la ubicación conserva su ACK positivo y la evaluación se reintenta por defecto cada segundo. La cola de geocercas admite 1.000 pendientes en memoria; pierde su contenido ante caída y registra descartes si se llena.
 
-### Hallazgos
+### Evidencia ejecutada
 
-- **Mitigado — entrega/ACK:** un ACK positivo de ubicación ocurre después de persistir o de rechazar deliberadamente el fix; error de base de datos, saturación y apagado sin drenaje no se confirman como éxito. Hay contadores de posiciones entregadas al servicio, guardadas, rechazadas, fallidas y descartes. El listener cierra clientes/event loops antes de drenar. La cola opcional sigue siendo volátil: un cierre abrupto puede perder datos y el drenaje espera hasta 30 segundos.
-- **Mitigado — validez y orden:** se rechazan `gpsValid=false`, coordenadas inválidas, puntos mayores de 10 minutos o más de 5 minutos en el futuro, y marcas de tiempo duplicadas o anteriores a la última guardada. Un bloqueo por mascota serializa esta comprobación en una instancia; varias réplicas aún requieren coordinación de base de datos.
-- **Mitigado — acceso a BD desde Netty:** la caché se precarga al iniciar. JT808 espera un lookup acotado fuera del event loop; Topin falla cerrado en cache miss y recarga en segundo plano. La primera conexión Topin durante un miss puede rechazarse.
+- **104 casos de GPS y Topin con JUnit** en la revisión de ingesta. Incluyen ACK tras persistencia, rechazos, logins Topin consecutivos, los dos perfiles del servidor independiente y reintento de geocerca sin volver a guardar.
+- **4 casos de orden y timestamps con JUnit.** Cubren ambos modos de ingesta, paralelismo, HTTP 400 y registro futuro previo.
+- **PostgreSQL 16.16 aislado.** Se aplicó dos veces el cambio de origen y se comprobó la conservación de la fila previa, el índice parcial y la consulta por mascota.
 
 ### Métodos y componentes revisados
 
-| Método/componente | Motivo |
-| --- | --- |
-| `GpsProtocolDetector` y `TopinSessionHandler.channelRead0` | Selección de protocolo, login y admisión Topin desde caché sin SQL en Netty. |
-| `GpsMessageHandler.channelRead0`, `handleJt808Reply`, `persistLocation`, `enqueueDecodedLocation`, `sendAsciiAckAfterProcessing` | Orden entre admisión, ACK diferido, validación y encolado. |
-| `GpsIngestionService.processDecodedLocation`, `isKnownTerminalId`, `isKnownTerminalIdAsync`, `submitGpsTask`, `enqueueMessage`, `consumeQueuedMessages`, `persistDecodedLocation`, `stopMessageQueue` | Caché, límites, resultados, descartes, orden y drenaje. |
-| `V41ProtocolDecoder.decodeLocation` y `TopinLocationHandler.channelRead0` | Diferencias de validación y ACK entre protocolos antes/después de guardar. |
-| `GpsTcpServer.shutdown` | Cierre del socket de escucha/clientes/event loops antes de detener los consumidores GPS. |
-| `AlertConfig.gpsExecutor`, `AlertConfig.gpsTerminalLookupExecutor` y `GpsCacheConfig.gpsPetByTerminalIdCache` | Capacidad de ejecutores y comportamiento de caché. |
+| Archivo | Métodos | Motivo |
+| --- | --- | --- |
+| `GpsTcpServer` | `start`, `shutdown`, `shutdownEventLoops`, `await`, `remainingNanos` | Control del listener, clientes y plazo de cierre. |
+| `GpsProtocolDetector`, `V41ProtocolDecoder` | `decode`, `decodeLocation` | Selección del protocolo y extracción de la posición. |
+| `GpsMessageHandler` | `channelRead0`, `handleJt808Reply`, `lookupTerminal`, `onEventLoop`, `nextReplySequence`, `sendJt808Reply`, `handleAsciiBracketFrame`, `persistLocation`, `enqueueDecodedLocation`, `writeAsciiAck`, `sendAsciiAckAfterProcessing` | Admisión, orden de entrega y ACK en JT808/ASCII. |
+| `TopinSessionHandler`, `StandaloneTopinServer`, `TopinLocationHandler` | `channelRead0`, `processPacket`, `beginLoginLookup`, `finishLoginLookup`, `rejectLogin`, `runOnEventLoop`, `installPipeline` | Admisión, pausa y recuperación de lectura, publicación y ACK en ambos modos Topin. |
+| `GpsIngestionService` | `isKnownTerminalId`, `isKnownTerminalIdAsync`, `evictPetCache`, `findPetByTerminalIdCached`, `warmTerminalCache`, `refreshTerminalCacheAsync`, `loadTerminalCacheEntry` | Consultas acotadas fuera de Netty, precarga e invalidación. |
+| `GpsIngestionService` | `startMessageQueue`, `stopMessageQueue`, `processDecodedLocation`, `enqueueLocation`, `scheduleTerminal`, `consumeQueuedMessages`, `drainTerminal`, `persistAndComplete` | Capacidad, FIFO por terminal, paralelismo, métricas y drenaje. |
+| `GpsIngestionService`, `LocationRepository`, `PetService` | `processGpsUpdate`, `persistDecodedLocation`, `isValidGpsFix`, `findLatestTrackerTimestamp`, `addLocation` | Validación, origen de puntos y orden independiente de registros manuales. |
+| `GpsIngestionService`, `AlertConfig`, `GpsCacheConfig` | `submitTrackerGeofence`, `retryPendingGeofences`, `gpsExecutor`, `gpsTerminalLookupExecutor`, `geofenceExecutor`, `gpsPetByTerminalIdCache` | Capacidad de ejecutores, caché y reintento de evaluación separado del ACK. |
 
 ### Decisiones pendientes
 
 - Confirmar con cada modelo de terminal que la respuesta diferida conserva su temporización/reintentos; los fallos de infraestructura se responden con error JT808 o sin ACK Topin/ASCII.
-- Definir si se requiere cola durable; la cola en memoria conserva pérdida posible ante terminación abrupta.
+- Definir recuperación durable para las colas GPS y de reintento de geocercas.
 - Si se despliega más de una instancia, serializar el control de timestamp por mascota en PostgreSQL para cerrar carreras entre procesos.
 
 ### Validación pendiente
@@ -198,9 +222,9 @@ Un estado de grupo puede servir para cerrar o archivar una coordinación cuando 
 - [ ] Fix V41 inválido, fuera de rango, duplicado, atrasado y fuera de orden; confirmar que no se guarda ni dispara geocerca.
 - [ ] Ejecución de carga con perfiles de terminal y configuración de producción.
 
-## Métodos marcados como `REVIEWED`
+## Métodos revisados del flujo de grupos
 
-La marca indica que se inspeccionó el método como parte de la revisión del flujo de grupos y membresías. La columna de motivo registra qué responsabilidad o regla se comprobó; no sustituye las pruebas de integración ni la validación manual pendiente.
+La marca `REVIEWED` identifica métodos inspeccionados en el código. La tabla incluye también los métodos agregados y las funciones web cubiertas por esta revisión. El apartado de validación registra el alcance de las pruebas.
 
 ### `SearchGroupController`
 
@@ -214,6 +238,9 @@ La marca indica que se inspeccionó el método como parte de la revisión del fl
 | `close` | Comprobar que el controlador delega el cambio de estado al servicio y responde con el grupo actualizado. |
 | `join` | Revisar códigos HTTP y mensajes para miembro existente, ingreso, reactivación y solicitud de reingreso pendiente. |
 | `addVolunteer` | Comprobar que el usuario autenticado se entrega al servicio para autorizar agregar a otro miembro. |
+| `getById`, `getImage`, `listAll`, `listForPet`, `myGroups` | Revisar alcance de consultas, visibilidad y datos devueltos por rol. |
+| `volunteers`, `memberCandidates`, `pageRequest`, `candidatePageRequest` | Comprobar permisos, filtros y límites de paginación. |
+| `myRejoinOptions` | Revisar el alcance por usuario autenticado, los datos mínimos y la paginación de opciones de reingreso. |
 | `pendingRejoinRequests` | Comprobar que la consulta de solicitudes pasa por el servicio, que restringe el acceso al creador. |
 | `approveRejoinRequest` | Revisar que la aprobación usa el usuario autenticado y el grupo/solicitud indicados. |
 | `rejectRejoinRequest` | Revisar que el rechazo usa el usuario autenticado y el grupo/solicitud indicados. |
@@ -245,6 +272,8 @@ La marca indica que se inspeccionó el método como parte de la revisión del fl
 | `requireSearchGroupForUpdate` | Revisar la carga del grupo con bloqueo para serializar cambios concurrentes de membresía/estado. |
 | `requireGroupManager` | Comprobar la regla de autorización compartida para operaciones de gestión del grupo. |
 | `closeSearchGroup` | Revisar que solo el creador puede cerrar el grupo. |
+| `canManageSearchGroup`, `isActiveMember` | Comprobar identidad del gestor y que una membresía revocada no cuente como activa. |
+| `searchVolunteerCandidates`, `getActiveVolunteersForGroup`, `getUserSearchGroups` | Revisar paginación y alcance de las tres consultas de membresía. |
 | `isCreator` | Comprobar la comparación segura de identidad usada por las reglas del creador. |
 | `notifyVolunteersInGroup` | Revisar envío a miembros activos, destinatarios y ejecución mediante el executor asíncrono. |
 
@@ -259,23 +288,52 @@ La marca indica que se inspeccionó el método como parte de la revisión del fl
 | `notifyVolunteerAboutRejoinDecision` | Comprobar que quien pidió volver recibe la decisión de aprobación o rechazo después del commit. |
 | `notifyPetGroupMembers` | Revisar que alertas de mascota se envían a miembros activos de grupos activos asociados con esa mascota. |
 
+Los cinco listeners `AFTER_COMMIT` usan transacciones de lectura `REQUIRES_NEW`. Se comprobó el registro del servicio real en un contexto aislado con Spring 6.1.10.
+
 ### Repositorios
 
 | Archivo y método | Motivo de revisión |
 | --- | --- |
 | `SearchGroupRepository.findByIdForUpdate` | Comprobar el bloqueo pesimista usado para serializar operaciones concurrentes sobre el mismo grupo. |
+| `UserRepository.findByIdForUpdate` | Revisar el bloqueo del creador antes del conteo de grupos que consume su cuota. |
+| `VolunteerRejoinRequestRepository.findRejoinOptions` | Comprobar filtros de usuario, grupo activo y membresía revocada, además de la proyección de la solicitud pendiente. |
 | `VolunteerRejoinRequestRepository.findFirstByVolunteerIdAndStatusOrderByCreatedAtDesc` | Revisar la búsqueda de una solicitud pendiente para impedir duplicados lógicos al reintentar. |
 | `VolunteerRejoinRequestRepository.findByIdAndSearchGroupId` | Comprobar que una decisión solo localiza solicitudes pertenecientes al grupo de la ruta. |
 | `VolunteerRejoinRequestRepository.findWithDetailsById` | Revisar la carga de usuario, grupo y creador que necesita la notificación al creador. |
 | `VolunteerRejoinRequestRepository.findBySearchGroupIdAndStatusOrderByCreatedAtAsc` | Comprobar que la bandeja obtiene las solicitudes por grupo, estado y orden de creación con relaciones necesarias. |
+| `SearchGroupMessageRepository.countBySearchGroupId`, `findBySearchGroupIdOrderByCreatedAtAscIdAsc` | Revisar conteo y orden estable para las páginas. |
+| `VolunteerRepository.findActiveMembersOfActiveGroupsByPetId` | Confirmar destinatarios activos de alertas. |
+| `VolunteerRepository.findActiveMemberCounts` | Revisar el conteo agrupado de miembros activos para el listado. |
+
+### Mascota y avisos
+
+| Método | Motivo de revisión |
+| --- | --- |
+| `PetService.delete` | Comprobar permisos, respuesta 409 y conservación de datos ante dependencias. |
+| `PetService.markPetAsLost`, `markPetAsFound` | Revisar el estado guardado y la llamada al aviso. |
+| `LostPetNotificationService.notifyPetLost`, `notifyPetFound`, `loadPet`, `NotificationService.notifyLostPet` | Comprobar el uso de datos reales, los destinatarios y el tratamiento de una mascota inexistente. |
+
+### Chat de búsqueda
+
+| Método | Motivo de revisión |
+| --- | --- |
+| `SearchGroupChatService.listMessages` y `listLatestMessages` | Comprobar los permisos de lectura, el orden por fecha e ID y el cálculo de la última página sobre una misma instantánea de la base. |
+| `SearchGroupChatController.listMessages`, `listLatestMessages`, `addMessage` | Revisar rutas de lectura, última página y publicación. |
+| `SearchGroupChatService.findGroup`, `requireChatAccess`, `pageSize`, `readMessages`, `toDto` | Comprobar alcance de grupo, permisos, paginación y datos devueltos. |
+| `SearchGroupChatService.addMessage` | Comprobar el uso del bloqueo del grupo antes de validar membresía, estado y contenido. |
 
 ### `src/main/resources/static/app.js`
 
 | Función | Motivo de revisión |
 | --- | --- |
-| `joinSearchGroup` | Revisar acciones de aprobar/rechazar, confirmación de rechazo, join, mensajes de respuesta y actualización de la interfaz. |
+| `handleSearchGroupClick` y `handleSearchGroupForm` | Revisar unión, salida, decisiones de reingreso, moderación, edición y envío de mensajes. |
+| `loadSearchGroups` | Comprobar carga de descubrimiento y reingreso con paginación e invalidación de respuestas anteriores. |
 | `loadPendingRejoinRequests` | Comprobar la consulta/renderizado de solicitudes y el escape de datos presentados en la lista del creador. |
 | `renderSearchGroups` | Revisar estados vacíos, grupos visibles y controles que aparecen para unirse, cerrar o gestionar solicitudes según permisos/estado. |
+| `loadSearchGroupPage`, `refreshSearchGroups`, `applyGroupAction`, `loadGroupRoster` | Revisar carga y refresco de páginas tras acciones del grupo y lectura de la nómina. |
+| `isActiveSearchGroup`, `groupActionButton`, `renderGroupPagination`, `renderGroupManagement`, `renderGroupMessage` | Comprobar controles según estado, paginación y presentación de mensajes. |
+| `loadGroupChat` | Comprobar carga de última página, confirmación de envío y renderizado en la tarjeta vigente de la sesión. |
+| `refreshInbox` y `renderInbox` | Revisar que el sondeo de la bandeja actualiza sus listas y métricas sin reconstruir el panel de grupos. |
 
 ## Registro de decisiones
 
@@ -285,11 +343,11 @@ La marca indica que se inspeccionó el método como parte de la revisión del fl
 | Registro y autenticación | Pendiente | — | — | — |
 | Mascotas y rastreadores | Pendiente | — | — | — |
 | Acceso temporal | Pendiente | — | — | — |
-| GPS y ubicaciones | Correcciones de ingesta implementadas; validación pendiente | ACK positivo tras persistencia/rechazo deliberado; validación común; lookup asíncrono y drenaje limitado | Listener, decodificadores, handler, servicio GPS, caché, ejecutores, cola opcional, `Location` y geocercas | B16–B18 mitigadas parcialmente; falta carga, BD real, varias réplicas y validación por terminal |
+| GPS y ubicaciones | Ingesta y fechas verificadas en pruebas | FIFO por terminal, ACK tras persistencia y fecha manual sin efecto sobre el collar | Listener, servicio de ingesta, caché, ejecutores, origen de ubicación y reintento de geocerca | Medir carga, apagado, hardware y coordinación entre instancias. |
 | Geocercas y alertas | Pendiente | — | — | — |
-| Comunidad de búsqueda | Pendiente | — | — | — |
+| Comunidad de búsqueda | Revisada con validación parcial | Conservar grupos, membresías, reingreso por solicitud, moderación e historial de chat | `SearchGroupController`, `VolunteerService`, `SearchGroupChatService`, repositorios, esquema y panel web | Pruebas HTTP y PostgreSQL ejecutadas. Quedan validación manual por rol, concurrencia independiente y decisiones de invitación/visibilidad |
 | Marketplace y paseos | Pendiente | — | — | — |
-| Notificaciones | Pendiente | — | — | — |
+| Notificaciones | Revisión parcial de grupos | Conservar eventos de membresía después del commit y avisos de alertas de mascota agrupados por destinatario | `VolunteerNotificationService`, `LostPetNotificationService`, `NotificationService` y `notificationExecutor` | Arranque, selección de destinatarios y límite del mensaje telefónico probados. Quedan entrega con proveedores y política de reintento |
 | Métricas y administración | Pendiente | — | — | — |
 | Transit (proyecto separado) | Pendiente | — | — | — |
 

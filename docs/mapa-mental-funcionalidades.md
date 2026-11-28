@@ -54,11 +54,14 @@ mindmap
       Unirse e invitar
       Salir del grupo
       Expulsión y solicitud de reingreso
+      Consultar opciones propias de reingreso
       Aprobación o rechazo por creador
-      Cerrar grupo y administrar miembros
+      Cerrar y reabrir grupos propios
+      Administrar voluntarios según permisos
       Imagen y enlace de WhatsApp
     Chat de búsqueda
       Leer mensajes según permisos
+      Abrir en la última página
       Enviar mensajes al grupo
     Paseadores
       Catálogo público
@@ -141,12 +144,12 @@ Más detalle: [Acceso permanente compartido](catalogo-requisitos.md#acceso-perma
 
 - Recibir posiciones de collares por el listener TCP de Netty. El detector selecciona los decodificadores compatibles con V41/JT808, un formato ASCII acotado y Topin.
 - Comprobar la identidad del terminal y procesar datos de posición y, cuando estén disponibles, porcentaje o voltaje de batería.
-- Validar la marca de fix, coordenadas finitas y dentro de rango, antigüedad máxima de 10 minutos, adelanto máximo de 5 minutos y orden respecto a la última ubicación guardada.
-- Enviar acuse positivo de ubicación después de persistirla o rechazarla intencionalmente; un fallo de escritura o saturación no recibe acuse positivo.
+- Validar la marca de fix, coordenadas finitas y dentro de rango, antigüedad máxima de 10 minutos, adelanto máximo de 5 minutos y orden respecto al último punto del collar. El procesamiento es FIFO por terminal, con paralelismo entre terminales.
+- Enviar acuse positivo de ubicación después de persistirla o rechazarla intencionalmente; un fallo de escritura o saturación de ingesta no recibe acuse positivo. Si falla el envío a geocercas por capacidad después de guardar, el punto conserva el ACK y la evaluación se reintenta.
 
 #### Ubicaciones e informes
 
-- Registrar ubicación manual desde la API.
+- Registrar ubicación manual desde la API. Una fecha futura devuelve HTTP 400 y los registros manuales no afectan el orden del collar.
 - Consultar última ubicación, historial según plan, ruta de las últimas tres horas y rutas entre fechas.
 - Resolver dirección, barrio o comuna de una posición mediante el servicio de geocodificación configurado.
 - Calcular distancia semanal con las posiciones de los paseos. Este resumen corresponde al paseo del perro y no a la ruta del collar GPS.
@@ -170,11 +173,11 @@ Más detalle: [Geocercas y alertas](catalogo-requisitos.md#geocercas-y-alertas).
 
 - Crear grupos asociados a una mascota accesible. Se permite crearlos para mascotas en cualquier estado; un grupo nuevo comienza `ACTIVE` y su creador queda como miembro activo.
 - Definir visibilidad `PUBLIC` o `PRIVATE`. Los endpoints requieren autenticación aunque el grupo sea público.
-- Descubrir grupos y consultar el detalle según permisos.
+- Descubrir grupos con paginación y consultar el detalle según permisos. El panel utiliza los indicadores de membresía y gestión del usuario autenticado.
 - Un usuario puede unirse a un grupo público activo. Los gestores pueden agregar miembros de acuerdo con la regla de permisos del grupo.
 - Listar los grupos propios y ver voluntarios activos según permisos.
-- Un voluntario puede salir voluntariamente; el creador no puede ser expulsado. Una expulsión deja la membresía revocada.
-- Si un usuario revocado intenta volver, genera una solicitud pendiente. Se notifica al creador y solo este puede aprobar o rechazarla. Un grupo cerrado no acepta nuevas membresías.
+- Un voluntario puede salir voluntariamente. El creador conserva su membresía activa y la migración repara registros anteriores. Una expulsión deja la membresía revocada.
+- El panel **Reingreso a grupos** muestra las opciones del solicitante en grupos activos, con el estado pendiente cuando corresponde. La consulta devuelve el ID, el nombre y el ID de solicitud pendiente. Se notifica al creador, que es quien puede aprobar o rechazar. Un grupo cerrado no acepta nuevas membresías.
 - Solo el creador puede cambiar el estado entre `ACTIVE` y `CLOSED`.
 - Los gestores pueden actualizar datos, imagen y enlace de WhatsApp del grupo, sujeto a permisos.
 - La notificación de geocerca se dirige a miembros activos del grupo correspondiente; la búsqueda geográfica de voluntarios cercanos por radio no está implementada.
@@ -184,8 +187,9 @@ Más detalle: [Grupos de búsqueda](catalogo-requisitos.md#grupos-de-búsqueda) 
 ### 8. Chat de grupos de búsqueda
 
 - Los miembros activos y los roles autorizados pueden consultar el historial del chat.
-- Los mensajes se devuelven en orden ascendente y con paginación.
+- El historial se pagina por fecha e ID. El panel abre la última página y muestra el mensaje recién enviado incluso si el grupo se redibuja mientras llega la respuesta.
 - Los participantes autorizados pueden enviar texto no vacío, hasta el límite definido por el servicio.
+- Cerrar el grupo conserva el historial autorizado y bloquea nuevos mensajes. El envío usa el mismo bloqueo del grupo que el cierre y la gestión de membresías.
 - La visibilidad pública del grupo no convierte el chat en público: pertenecer o tener permiso explícito sigue siendo necesario.
 
 Más detalle: [Chat de búsqueda](catalogo-requisitos.md#chat-de-búsqueda).
@@ -209,7 +213,7 @@ Más detalle: [Catálogo y administración de paseadores](catalogo-requisitos.md
 - **Tiempo real:** publicación de algunas alertas mediante WebSocket.
 - **Mascota perdida/encontrada:** avisos asociados al cambio de estado.
 - **Comunidad:** avisos por creación, ingreso, incorporación y solicitudes/decisiones de reingreso.
-- **Geocercas:** avisos vinculados a la mascota y los grupos que correspondan.
+- **Geocercas y pérdida:** un aviso por voluntario y canal por evento, aunque pertenezca a varios grupos activos de la mascota. Los avisos telefónicos largos se abrevian y los correos conservan los nombres de los grupos.
 - La notificación de voluntarios cercanos por distancia no está implementada; los avisos actuales no seleccionan usuarios por radio.
 
 Más detalle: [Notificaciones](catalogo-requisitos.md#notificaciones).
@@ -220,6 +224,7 @@ Más detalle: [Notificaciones](catalogo-requisitos.md#notificaciones).
 - Administración de paseadores cubre perfiles y su estado de aprobación.
 - El panel de métricas reúne contadores de HTTP, base de datos, conexiones Hikari e ingestión GPS; varios contadores son locales al proceso.
 - El panel estático incluido en este repositorio brinda flujos de registro/sesión, vistas de dueño/paseador/admin, marketplace, solicitudes, conversación, mapa del paseo, grupos, alertas y métricas.
+- El sondeo de la bandeja conserva los borradores de grupos. El panel descarta respuestas de grupos y chat superadas por solicitudes más recientes o por un cambio de sesión.
 - El panel estático no representa todas las operaciones disponibles por API. La documentación menciona también un cliente React de otro repositorio; su alcance no se valida aquí.
 
 Más detalle: [Administración y panel web](catalogo-requisitos.md#administración-y-panel-web).

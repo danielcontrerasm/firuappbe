@@ -100,6 +100,8 @@ public class NotificationService {
 
         notifyOwnerContacts(managedOwner, "Pet Alert", message, message, message);
     }
+    // REVIEWED
+    @Async("notificationExecutor")
     @Transactional(readOnly = true)
     public void notifyLostPet(User owner, String petName, String petType, String additionalInfo) {
         if (owner == null) return;

@@ -359,12 +359,14 @@ curl -X POST http://localhost:8080/api/search-groups \
 | `GET` | `/api/search-groups` | List visible groups; supports pagination |
 | `GET` | `/api/search-groups/{id}` | Read one visible group |
 | `GET` | `/api/search-groups/my` | List groups for the current user |
+| `GET` | `/api/search-groups/my/rejoin-options` | List the current user's reentry options for active groups |
 | `GET` | `/api/search-groups/pet/{petId}` | List groups for a pet |
 | `PUT` | `/api/search-groups/{id}` | Update a group |
 | `POST` | `/api/search-groups/{id}/close` | Close a group (creator only); history remains accessible to members |
 | `PUT` | `/api/search-groups/{id}` (`multipart/form-data`) | Update a group with an optional image |
 | `GET` | `/api/search-groups/{id}/image` | Read the group image |
 | `GET` | `/api/search-groups/{id}/messages` | List the group's internal chat messages |
+| `GET` | `/api/search-groups/{id}/messages/latest` | Read the latest chat page and its zero-based page number |
 | `POST` | `/api/search-groups/{id}/messages` | Send an internal chat message |
 | `POST` | `/api/search-groups/{id}/join` | Join as a volunteer |
 | `GET` | `/api/search-groups/{id}/rejoin-requests` | List pending rejoin requests (creator only) |
@@ -391,14 +393,18 @@ Trying to rejoin creates one pending request and notifies the group creator;
 only that creator can approve or reject it, regardless of group visibility.
 Repeated attempts reuse the existing pending request. Unknown users cannot join
 private groups by guessing an ID. The optional WhatsApp invitation remains
-external: joining WhatsApp does not change FiruApp membership. The request flow
-starts when the member uses FiruApp's join endpoint or button.
+external: joining WhatsApp does not change FiruApp membership. The web app
+shows eligible former memberships under **Reingreso a grupos**. The paginated
+rejoin-options endpoint returns only `groupId`, `groupName`, and `pendingRequestId`
+for the caller's own revoked memberships in active groups. Submit a request
+through the regular join endpoint when `pendingRequestId` is null.
 The creator remains an active member and cannot leave or be removed. Membership
 changes are serialized by group, and the database enforces one membership row
 per user and group. Existing duplicate rows are consolidated during schema
 initialization, preferring an active row and then the most recent join. Existing
 inactive memberships are treated as revoked during the first schema upgrade so
 previous removals cannot bypass the creator's rejoin-request decision.
+The schema upgrade restores active membership for existing group creators.
 
 Groups are created with `ACTIVE` status. Only the creator can close or reopen
 one through `POST /api/search-groups/{id}/close` or by updating its status to
@@ -410,7 +416,7 @@ reactivated membership returns `201 Created`; repeating the request for an
 already active member returns `200 OK`; a revoked member's rejoin request
 returns `202 Accepted` with `pendingApproval` and `rejoinRequestId`. The creator
 reviews pending requests through the routes above. The requester receives an
-email or SMS after the creator approves or rejects the request.
+email or SMS after the creator approves or rejects the request. The five group event listeners run asynchronously after commit and open a new read-only transaction.
 
 Group chat messages use JSON such as `{ "body": "I am searching the north side." }`.
 While a group is active, only active volunteers, the pet/group owner, and administrators can read or send messages. After closure, authorized users can still read history, but no one can add messages.
@@ -470,6 +476,12 @@ The TCP listener detects protocols per connection and routes frames to the corre
 The device terminal identifier must match the pet's registered tracker identifier. For JT/T 808, the exact BCD terminal ID from the packet header, including leading zeros, is used. Legacy headers normally contain 12 digits and 2019 headers may contain 20; the terminal ID can differ from the printed IMEI. For Topin, use the 15-digit IMEI.
 
 GPS persistence runs asynchronously after protocol handling. JT808, Topin, and ASCII location acknowledgements follow persistence or deliberate validation rejection; failed writes or executor/queue rejection do not receive a positive location ACK, allowing devices to retry. Invalid fixes, out-of-range coordinates, stale/future points, and duplicate or out-of-order timestamps are deliberately rejected. The default freshness window accepts points up to 10 minutes old and 5 minutes in the future. Terminal IDs are warmed from PostgreSQL at startup. JT808 and Topin cold-cache lookups use a bounded asynchronous executor; Topin waits for the result before accepting login without blocking the Netty event loop. No Netty event loop queries PostgreSQL. Once identified as non-Topin, a GPS connection closes after 10 minutes without inbound data by default; tune `GPS_LISTENER_LEGACY_READ_IDLE_TIMEOUT_SECONDS` to match tracker heartbeat intervals. The optional in-memory queue drains for up to 30 seconds on graceful shutdown; abrupt process termination can still lose queued messages. See [GPS ingestion review](REVISION_FUNCIONALIDADES.md#revisión-ingesta-gps) and B16–B18 in the [requirements catalog](docs/catalogo-requisitos.md).
+
+Both ingestion modes process positions in arrival order for each terminal in one process. With multiple workers, different terminals can progress in parallel. The ordering check uses the latest saved collar position. The manual endpoint returns HTTP 400 for future timestamps. Rows that predate `tracker_recorded` stay in history and are excluded from the collar ordering check.
+
+A tracker position that is already committed keeps its positive ACK if the geofence executor is full. Geofence submission retries every second by default (`gps.geofence.retry-delay-ms`) with a separate memory queue of up to 1,000 entries. A restart loses pending evaluations and overflow is logged.
+
+Topin restores the channel's original read setting after consecutive pending logins. The standalone diagnostic server acknowledges live positions without a persistence step. On the shared GPS port, live position ACKs continue to depend on the ingestion outcome.
 
 JT/T 808 device clocks have no transmitted timezone. Configure terminal-specific zones under `gps.jt808.terminal-time-zones`. The observed HW10 terminal `014166272782` defaults to `UTC` through `GPS_HW10_TIME_ZONE`; other terminals default to `APP_TIME_ZONE`. Incoming device times are converted to an instant and stored using the application timezone. Logs containing `JT808 time terminalId=...` show the raw BCD time, configured zone, applied offset, decoded UTC, and server UTC.
 
@@ -554,6 +566,7 @@ Useful local commands:
 ./gradlew compileJava
 ./gradlew test
 node --check src/main/resources/static/app.js
+node --test src/test/js/search-groups.test.cjs
 git diff --check
 ```
 

@@ -1,12 +1,12 @@
 # Matriz de trazabilidad de la API
 
-Esta matriz relaciona las **78 operaciones HTTP distintas de 11 controladores** con el [catálogo de requisitos](catalogo-requisitos.md). Se obtuvo de los mappings del código local revisado el 21 de noviembre de 2026; incluye los cambios locales presentes sobre el commit `830fffe`.
+Esta matriz relaciona las **80 operaciones HTTP distintas de 11 controladores** con el [catálogo de requisitos](catalogo-requisitos.md). El inventario se actualizó el 28 de noviembre de 2026 con la revisión de los flujos de grupos de búsqueda.
 
-Hay 82 métodos con mappings: crear/editar mascota y crear/editar grupo tienen variantes JSON y multipart para la misma combinación de método y ruta. Se cuentan como cuatro operaciones, no como ocho. `ApiExceptionHandler` es un manejador de errores y no añade endpoints. Transit se extrajo a `../transit`; sus rutas no se cuentan aquí.
+Hay 84 métodos con mappings. Cada una de las cuatro operaciones para crear o editar mascotas y grupos admite variantes JSON y multipart en la misma ruta. `ApiExceptionHandler` maneja errores. Las operaciones de Transit se documentan en el proyecto separado `../transit`.
 
 «JWT» indica el requisito de autenticación HTTP; **también aplican los permisos por recurso descritos en cada RF**. «Público» permite acceso sin sesión, pero aceptación temporal exige token válido. Grupos PUBLIC siguen requiriendo JWT. Las rutas de administración de esta aplicación requieren ADMIN. El README de Transit indica que la autenticación de FiruApp no se trasladó; el catálogo registra esta brecha.
 
-Los enlaces RF llevan a su sección del catálogo, donde se encuentra la fila con el identificador. Esta es trazabilidad de código, no constancia de pruebas ejecutadas ni aprobación de decisiones pendientes.
+Los enlaces RF llevan a su sección del catálogo, donde se encuentra la fila con el identificador. La validación de los flujos de grupos se describe debajo de sus rutas.
 
 ## AdminMetricsController
 
@@ -70,7 +70,7 @@ Fuente: [PetController.java](../src/main/java/com/example/pettracker/controller/
 | POST | `/api/pets` | [RF-MAS-001](catalogo-requisitos.md#mascotas), [RF-MAS-006](catalogo-requisitos.md#mascotas), [RF-MAS-008](catalogo-requisitos.md#mascotas) | JWT |
 | PUT | `/api/pets/{id}` | [RF-MAS-004](catalogo-requisitos.md#mascotas), [RF-MAS-006](catalogo-requisitos.md#mascotas), [RF-MAS-008](catalogo-requisitos.md#mascotas) | JWT |
 | GET | `/api/pets/{id}/image` | [RF-MAS-007](catalogo-requisitos.md#mascotas) | JWT |
-| DELETE | `/api/pets/{id}` | [RF-MAS-005](catalogo-requisitos.md#mascotas) | JWT |
+| DELETE | `/api/pets/{id}` | [RF-MAS-005](catalogo-requisitos.md#mascotas) | JWT, dueño o ADMIN. Devuelve `409` si hay grupos de búsqueda u otras referencias que impiden el borrado. |
 | POST | `/api/pets/{id}/lost` | [RF-MAS-009](catalogo-requisitos.md#mascotas), [RF-NOT-004](catalogo-requisitos.md#notificaciones) | JWT |
 | POST | `/api/pets/{id}/found` | [RF-MAS-010](catalogo-requisitos.md#mascotas), [RF-NOT-004](catalogo-requisitos.md#notificaciones) | JWT |
 | GET | `/api/pets/{id}/locations` | [RF-LOC-002](catalogo-requisitos.md#ubicaciones-e-informes), [RF-PLA-003](catalogo-requisitos.md#planes-y-límites), [RF-TMP-009](catalogo-requisitos.md#acceso-temporal-para-cuidadores) | JWT |
@@ -85,34 +85,48 @@ Fuente: [PetController.java](../src/main/java/com/example/pettracker/controller/
 
 Fuente: [SearchGroupChatController.java](../src/main/java/com/example/pettracker/controller/SearchGroupChatController.java).
 
-| Método | Ruta | Requisitos | Acceso HTTP |
+| Método | Ruta | Requisitos | Acceso HTTP y por recurso |
 | --- | --- | --- | --- |
-| GET | `/api/search-groups/{searchGroupId}/messages` | [RF-CHA-001](catalogo-requisitos.md#chat-de-búsqueda) | JWT |
-| POST | `/api/search-groups/{searchGroupId}/messages` | [RF-CHA-002](catalogo-requisitos.md#chat-de-búsqueda) | JWT |
+| GET | `/api/search-groups/{searchGroupId}/messages` | [RF-CHA-001](catalogo-requisitos.md#chat-de-búsqueda) | JWT, miembro activo, creador, dueño de la mascota o ADMIN. |
+| GET | `/api/search-groups/{searchGroupId}/messages/latest` | [RF-CHA-001](catalogo-requisitos.md#chat-de-búsqueda) | JWT, miembro activo, creador, dueño de la mascota o ADMIN. |
+| POST | `/api/search-groups/{searchGroupId}/messages` | [RF-CHA-002](catalogo-requisitos.md#chat-de-búsqueda) | JWT, los mismos actores que en la lectura, con el grupo activo. |
+
+Ambas lecturas conservan el historial de los grupos cerrados para usuarios con permiso y ordenan los mensajes por fecha e ID ascendentes. El historial recibe `page` y `size`. La última página recibe `size` y devuelve `{page, messages}` con el índice de página desde cero. El tamaño predeterminado es 50 y el máximo es 200.
 
 ## SearchGroupController
 
 Fuente: [SearchGroupController.java](../src/main/java/com/example/pettracker/controller/SearchGroupController.java).
 
-| Método | Ruta | Requisitos | Acceso HTTP |
+| Método | Ruta | Requisitos | Acceso HTTP y por recurso |
 | --- | --- | --- | --- |
-| POST | `/api/search-groups` | [RF-GRU-006](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-008](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-013](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-014](catalogo-requisitos.md#grupos-de-búsqueda), [RF-PLA-005](catalogo-requisitos.md#planes-y-límites) | JWT |
-| PUT | `/api/search-groups/{searchGroupId}` | [RF-GRU-007](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-008](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-013](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-014](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
+| POST | `/api/search-groups` | [RF-GRU-006](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-008](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-013](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-014](catalogo-requisitos.md#grupos-de-búsqueda), [RF-PLA-005](catalogo-requisitos.md#planes-y-límites) | JWT, dueño de la mascota o ADMIN. |
+| PUT | `/api/search-groups/{searchGroupId}` | [RF-GRU-007](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-008](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-013](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-014](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, gestor. Solo el creador cambia el estado. |
 | POST | `/api/search-groups/{searchGroupId}/close` | [RF-GRU-007](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, creador |
-| GET | `/api/search-groups/{searchGroupId}` | [RF-GRU-012](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
-| GET | `/api/search-groups/{searchGroupId}/image` | [RF-GRU-013](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
-| GET | `/api/search-groups` | [RF-GRU-009](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
-| GET | `/api/search-groups/pet/{petId}` | [RF-GRU-011](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
-| POST | `/api/search-groups/{searchGroupId}/join` | [RF-GRU-001](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-005](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-017](catalogo-requisitos.md#grupos-de-búsqueda), [RF-NOT-006](catalogo-requisitos.md#notificaciones) | JWT |
+| GET | `/api/search-groups/{searchGroupId}` | [RF-GRU-012](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, acceso al detalle según visibilidad, estado y membresía. |
+| GET | `/api/search-groups/{searchGroupId}/image` | [RF-GRU-013](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, mismo acceso que al detalle. |
+| GET | `/api/search-groups` | [RF-GRU-009](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, grupos PUBLIC activos y grupos con membresía activa propia. ADMIN consulta todos. |
+| GET | `/api/search-groups/pet/{petId}` | [RF-GRU-011](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, dueño de la mascota o ADMIN consulta todos sus grupos. Los demás consultan sus membresías activas. |
+| POST | `/api/search-groups/{searchGroupId}/join` | [RF-GRU-001](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-005](catalogo-requisitos.md#grupos-de-búsqueda), [RF-GRU-017](catalogo-requisitos.md#grupos-de-búsqueda), [RF-NOT-006](catalogo-requisitos.md#notificaciones) | JWT, grupo activo, con acceso según las reglas de unión y reingreso. |
 | GET | `/api/search-groups/{searchGroupId}/rejoin-requests` | [RF-GRU-005](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, creador |
-| POST | `/api/search-groups/{searchGroupId}/rejoin-requests/{requestId}/approve` | [RF-GRU-005](catalogo-requisitos.md#grupos-de-búsqueda), [RF-NOT-006](catalogo-requisitos.md#notificaciones) | JWT, creador |
+| POST | `/api/search-groups/{searchGroupId}/rejoin-requests/{requestId}/approve` | [RF-GRU-005](catalogo-requisitos.md#grupos-de-búsqueda), [RF-NOT-006](catalogo-requisitos.md#notificaciones) | JWT, creador, con el grupo activo. |
 | POST | `/api/search-groups/{searchGroupId}/rejoin-requests/{requestId}/reject` | [RF-GRU-005](catalogo-requisitos.md#grupos-de-búsqueda), [RF-NOT-006](catalogo-requisitos.md#notificaciones) | JWT, creador |
-| POST | `/api/search-groups/{searchGroupId}/volunteers/{userId}` | [RF-GRU-002](catalogo-requisitos.md#grupos-de-búsqueda), [RF-NOT-006](catalogo-requisitos.md#notificaciones) | JWT |
-| DELETE | `/api/search-groups/{searchGroupId}/volunteers/{userId}` | [RF-GRU-004](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
-| GET | `/api/search-groups/{searchGroupId}/member-candidates` | [RF-GRU-016](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
-| POST | `/api/search-groups/{searchGroupId}/leave` | [RF-GRU-003](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
-| GET | `/api/search-groups/{searchGroupId}/volunteers` | [RF-GRU-015](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
-| GET | `/api/search-groups/my` | [RF-GRU-010](catalogo-requisitos.md#grupos-de-búsqueda) | JWT |
+| POST | `/api/search-groups/{searchGroupId}/volunteers/{userId}` | [RF-GRU-002](catalogo-requisitos.md#grupos-de-búsqueda), [RF-NOT-006](catalogo-requisitos.md#notificaciones) | JWT, gestor, con el grupo activo y la membresía sin revocación. |
+| DELETE | `/api/search-groups/{searchGroupId}/volunteers/{userId}` | [RF-GRU-004](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, gestor. La membresía del creador está protegida. |
+| GET | `/api/search-groups/{searchGroupId}/member-candidates` | [RF-GRU-016](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, ADMIN, con el grupo activo. |
+| POST | `/api/search-groups/{searchGroupId}/leave` | [RF-GRU-003](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, miembro activo distinto del creador, incluso con el grupo cerrado. |
+| GET | `/api/search-groups/{searchGroupId}/volunteers` | [RF-GRU-015](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, dueño de la mascota o ADMIN. |
+| GET | `/api/search-groups/my` | [RF-GRU-010](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, membresías activas propias en grupos activos o cerrados. |
+| GET | `/api/search-groups/my/rejoin-options` | [RF-GRU-005](catalogo-requisitos.md#grupos-de-búsqueda) | JWT, membresías revocadas e inactivas propias en grupos activos. |
+
+Son gestores el dueño de la mascota, el creador y ADMIN. El detalle y la imagen admiten gestores, miembros activos y, para grupos PUBLIC activos, cualquier usuario autenticado. El listado de descubrimiento mantiene sus propios filtros.
+
+`POST /join` devuelve `201` al activar una membresía, `200` al repetir la unión de una membresía activa y `202` al crear o reutilizar una solicitud de reingreso. Una persona con membresía revocada requiere aprobación del creador, incluso si el grupo es público o si la persona tiene permisos de gestión. `GET /my/rejoin-options` devuelve una lista paginada con `groupId`, `groupName` y `pendingRequestId`. La solicitud se envía por `POST /join`.
+
+### Validación de los flujos de grupos
+
+Pasaron **191 pruebas de Gradle** con PostgreSQL/PostGIS y **7 pruebas de Node** del panel web. La integración HTTP confirma la revocación, el reingreso privado y el acceso restaurado tras aprobar. También verifica el orden del historial y la última página de chat. Las pruebas de Node verifican la conservación del borrador durante el sondeo de la bandeja, el orden de las respuestas y la visualización de mensajes recién enviados. [Inventario de pruebas T18 y T23–T27](catalogo-requisitos.md#inventario-de-pruebas-existentes)
+
+Las notificaciones de grupos se comprueban con dobles de correo y teléfono. Las pruebas cubren un aviso por destinatario, evento y canal aunque la persona pertenezca a varios grupos. También comprueban el resumen de textos largos para teléfono y el detalle completo en correo. [VolunteerNotificationServiceTest.java](../src/test/java/com/example/pettracker/service/VolunteerNotificationServiceTest.java), [NotificationServiceTest.java](../src/test/java/com/example/pettracker/service/NotificationServiceTest.java)
 
 ## TemporaryPetAccessController
 
@@ -161,7 +175,7 @@ Fuente: [WalkerMarketplaceController.java](../src/main/java/com/example/pettrack
 | GET | `/api/admin/walkers` | [RF-PAS-004](catalogo-requisitos.md#catálogo-y-administración-de-paseadores) | ADMIN |
 | POST | `/api/admin/walkers` | [RF-PAS-005](catalogo-requisitos.md#catálogo-y-administración-de-paseadores) | ADMIN |
 | PUT | `/api/admin/walkers/{id}` | [RF-PAS-006](catalogo-requisitos.md#catálogo-y-administración-de-paseadores) | ADMIN |
-| DELETE | `/api/admin/walkers/{id}` | [RF-PAS-007](catalogo-requisitos.md#catálogo-y-administración-de-paseadores) | ADMIN |
+| DELETE | `/api/admin/walkers/{id}` | [RF-PAS-007](catalogo-requisitos.md#catálogo-y-administración-de-paseadores) | ADMIN. Devuelve `409` si hay referencias que impiden el borrado, incluidas las del historial de grupos. |
 
 ## Servicio Transit separado
 

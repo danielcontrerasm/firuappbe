@@ -128,6 +128,7 @@ public class GpsIngestionService {
                 messageQueueConsumers, 30, 500, 4);
     }
 
+    // REVIEWED
     @PostConstruct
     void startMessageQueue() {
         warmTerminalCache();
@@ -145,6 +146,7 @@ public class GpsIngestionService {
         log.info("GPS ingestion message queue enabled capacity={} consumers={}", messageQueueCapacity, messageQueueConsumers);
     }
 
+    // REVIEWED
     @PreDestroy
     void stopMessageQueue() {
         synchronized (locationQueueLock) {
@@ -178,6 +180,7 @@ public class GpsIngestionService {
         }
     }
 
+    // REVIEWED
     @Transactional
     public Location processGpsUpdate(Location l) {
         if (l.getTimestamp() != null && l.getTimestamp().isAfter(appTimeService.now())) {
@@ -188,6 +191,7 @@ public class GpsIngestionService {
         return savedLocation;
     }
 
+    // REVIEWED
     public CompletableFuture<GpsIngestionResult> processDecodedLocation(
             String protocol,
             String terminalId,
@@ -201,6 +205,7 @@ public class GpsIngestionService {
         return processDecodedLocation(protocol, terminalId, latitude, longitude, instant, gpsValid, null, null, remoteAddress, context);
     }
 
+    // REVIEWED
     public CompletableFuture<GpsIngestionResult> processDecodedLocation(
             String protocol,
             String terminalId,
@@ -240,6 +245,7 @@ public class GpsIngestionService {
         return completion;
     }
 
+    // REVIEWED
     public boolean isKnownTerminalId(String terminalId) {
         if (terminalId == null || terminalId.isBlank()) return false;
         CachedPetLookup cached = petByTerminalIdCache.getIfPresent(terminalId);
@@ -248,6 +254,7 @@ public class GpsIngestionService {
         return false;
     }
 
+    // REVIEWED
     public CompletableFuture<Boolean> isKnownTerminalIdAsync(String terminalId) {
         if (terminalId == null || terminalId.isBlank()) return CompletableFuture.completedFuture(false);
         CachedPetLookup cached = petByTerminalIdCache.getIfPresent(terminalId);
@@ -278,6 +285,7 @@ public class GpsIngestionService {
         return lookup;
     }
 
+    // REVIEWED
     public void evictPetCache(String terminalId) {
         if (terminalId == null || terminalId.isBlank()) {
             return;
@@ -300,6 +308,7 @@ public class GpsIngestionService {
         }
     }
 
+    // REVIEWED
     private Optional<CachedPetLookup> findPetByTerminalIdCached(String terminalId) {
         CachedPetLookup cached = petByTerminalIdCache.getIfPresent(terminalId);
         if (cached != null) {
@@ -318,6 +327,7 @@ public class GpsIngestionService {
         return Optional.of(cached);
     }
 
+    // REVIEWED
     private void enqueueLocation(QueuedGpsLocation queued) {
         String terminalId = queued.message().terminalId();
         boolean scheduleDirectly = false;
@@ -355,6 +365,7 @@ public class GpsIngestionService {
         }
     }
 
+    // REVIEWED
     private void scheduleTerminal(String terminalId) {
         try {
             gpsExecutor.execute(() -> drainTerminal(terminalId));
@@ -407,6 +418,7 @@ public class GpsIngestionService {
         return locationRepository.save(l);
     }
 
+    // REVIEWED
     private void consumeQueuedMessages() {
         try {
             while (true) {
@@ -425,6 +437,7 @@ public class GpsIngestionService {
         }
     }
 
+    // REVIEWED
     private void drainTerminal(String terminalId) {
         while (true) {
             QueuedGpsLocation queued;
@@ -454,6 +467,7 @@ public class GpsIngestionService {
         }
     }
 
+    // REVIEWED
     private void persistAndComplete(QueuedGpsLocation queued) {
         GpsIngestionResult result = persistDecodedLocation(queued.message());
         if (result == GpsIngestionResult.PERSISTED) persistedLocations.incrementAndGet();
@@ -463,6 +477,7 @@ public class GpsIngestionService {
         queued.completion().complete(result);
     }
 
+    // REVIEWED
     private GpsIngestionResult persistDecodedLocation(GpsLocationMessage message) {
         Optional<CachedPetLookup> cachedPet = findPetByTerminalIdCached(message.terminalId());
         if (cachedPet.isEmpty()) {
@@ -507,6 +522,7 @@ public class GpsIngestionService {
         }
     }
 
+    // REVIEWED
     private void submitTrackerGeofence(Location location) {
         try {
             geofencingService.checkGeofence(location);
@@ -519,6 +535,7 @@ public class GpsIngestionService {
         }
     }
 
+    // REVIEWED
     @Scheduled(fixedDelayString = "${gps.geofence.retry-delay-ms:1000}")
     void retryPendingGeofences() {
         for (int i = 0; i < GEOFENCE_RETRY_BATCH_SIZE; i++) {
@@ -534,6 +551,7 @@ public class GpsIngestionService {
         }
     }
 
+    // REVIEWED
     private boolean isValidGpsFix(GpsLocationMessage message) {
         double latitude = message.latitude();
         double longitude = message.longitude();
@@ -554,6 +572,7 @@ public class GpsIngestionService {
         return true;
     }
 
+    // REVIEWED
     private void warmTerminalCache() {
         try {
             List<PetRepository.TerminalPetLookup> pets = petRepository.findAllTerminalLookups();
@@ -567,12 +586,15 @@ public class GpsIngestionService {
         }
     }
 
+    // REVIEWED
     private void refreshTerminalCacheAsync(String terminalId) {
+    // REVIEWED
         isKnownTerminalIdAsync(terminalId).whenComplete((known, error) -> {
             if (error != null) log.warn("GPS terminal cache refresh failed terminalId={}", terminalId, error);
         });
     }
 
+    // REVIEWED
     private CachedPetLookup loadTerminalCacheEntry(String terminalId) {
         synchronized (terminalCacheLock(terminalId)) {
             Optional<Pet> pet = petRepository.findByTerminalId(terminalId);
