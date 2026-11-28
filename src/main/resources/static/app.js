@@ -118,20 +118,25 @@ setInterval(() => {
 }, 15000);
 
 async function bootstrap() {
-    await loadPublicWalkers();
     if (state.token) {
         try {
-            await loadSession();
+            if (await loadSession()) {
+                await refreshDashboard();
+                return;
+            }
         } catch (error) {
-            console.error(error);
-            logout();
+            toast(error.message);
         }
-    } else {
-        renderSession();
+    }
+    renderSession();
+    try {
+        await loadPublicWalkers();
+    } catch (error) {
+        console.warn(error);
     }
 }
 
-async function api(path, options = {}) {
+async function api(path, { authenticated = true, ...options } = {}) {
     const headers = new Headers(options.headers || {});
     if (!headers.has("Accept")) {
         headers.set("Accept", "application/json");
@@ -139,7 +144,7 @@ async function api(path, options = {}) {
     if (!headers.has("Content-Type") && options.body && !(options.body instanceof FormData)) {
         headers.set("Content-Type", "application/json");
     }
-    if (state.token) {
+    if (authenticated && state.token) {
         headers.set("Authorization", `Bearer ${state.token}`);
     }
 
@@ -148,20 +153,28 @@ async function api(path, options = {}) {
         return null;
     }
     const text = await response.text();
-    const data = text ? JSON.parse(text) : null;
+    let data = null;
+    try {
+        data = text ? JSON.parse(text) : null;
+    } catch {
+        if (response.ok) throw new Error("El servidor devolvió una respuesta inesperada.");
+    }
     if (!response.ok) {
-        throw new Error(data?.message || data?.error || text || "Request failed");
+        const message = data?.message || data?.error || `No se pudo completar la solicitud (${response.status}).`;
+        throw Object.assign(new Error(message), { status: response.status });
     }
     return data;
 }
 
 function setToken(token) {
+    if (state.token !== token) {
+        clearSessionData();
+    }
     state.token = token;
     localStorage.setItem("pettrackerToken", token);
 }
 
-function logout() {
-    state.token = "";
+function clearSessionData() {
     groupChatLoads.clear();
     state.me = null;
     state.pets = [];
@@ -173,8 +186,16 @@ function logout() {
     state.rejoinOptionsPage = 0;
     state.requests = [];
     state.dogWalks = [];
+    state.myWalkerProfile = null;
+    state.adminWalkers = [];
+    state.adminMetrics = null;
     state.selectedRequest = null;
     state.selectedWalk = null;
+}
+
+function logout() {
+    state.token = "";
+    clearSessionData();
     localStorage.removeItem("pettrackerToken");
     renderSession();
     renderDashboard();
@@ -183,38 +204,49 @@ function logout() {
     toast("Sesión cerrada.");
 }
 
-async function registerOwner(event) {
+async function submitAuthForm(event, path, onSuccess) {
     event.preventDefault();
-    const payload = formToObject(event.currentTarget);
-    const response = await api("/api/auth/register", {
-        method: "POST",
-        body: JSON.stringify(payload)
-    });
-    event.currentTarget.reset();
-    toast(response.message || "Cuenta creada. Revisa tu correo para confirmar la dirección antes de iniciar sesión.");
+    const form = event.currentTarget;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+        const response = await api(path, {
+            method: "POST",
+            authenticated: false,
+            body: JSON.stringify(formToObject(form))
+        });
+        await onSuccess(response, form);
+    } catch (error) {
+        toast(error.message);
+    } finally {
+        submit.disabled = false;
+    }
 }
 
-async function resendVerificationEmail(event) {
-    event.preventDefault();
-    const payload = formToObject(event.currentTarget);
-    const response = await api("/api/auth/resend-verification", {
-        method: "POST",
-        body: JSON.stringify(payload)
+function registerOwner(event) {
+    return submitAuthForm(event, "/api/auth/register", (response, form) => {
+        form.reset();
+        toast(response.message || "Cuenta creada. Revisa tu correo para confirmar la dirección antes de iniciar sesión.");
     });
-    toast(response.message);
 }
 
-async function login(event) {
-    event.preventDefault();
-    const payload = formToObject(event.currentTarget);
-    const response = await api("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify(payload)
+function resendVerificationEmail(event) {
+    return submitAuthForm(event, "/api/auth/resend-verification", (response) => toast(response.message));
+}
+
+function login(event) {
+    return submitAuthForm(event, "/api/auth/login", async (response, form) => {
+        if (typeof response?.token !== "string" || !response.token) {
+            throw new Error("El servidor no devolvió un token de sesión.");
+        }
+        setToken(response.token);
+        if (await loadSession()) {
+            form.reset();
+            toast("Sesión iniciada.");
+            await refreshDashboard();
+        }
     });
-    setToken(response.token);
-    event.currentTarget.reset();
-    toast("Sesión iniciada.");
-    await loadSession();
 }
 
 function fillDemoLogin(email) {
@@ -239,14 +271,25 @@ async function applyWalker(event) {
 }
 
 async function loadSession() {
-    state.me = await api("/api/me");
-    await refreshDashboard();
+    const token = state.token;
+    let user;
+    try {
+        user = await api("/api/me");
+    } catch (error) {
+        if (state.token !== token) return false;
+        if (error.status === 401 || error.status === 403) logout();
+        throw error;
+    }
+    if (state.token !== token) return false;
+    state.me = user;
     renderSession();
     renderDashboard();
+    return true;
 }
 
 async function refreshDashboard() {
-    if (!state.token) {
+    const token = state.token;
+    if (!token || !state.me) {
         return;
     }
     const loads = [
@@ -268,8 +311,12 @@ async function refreshDashboard() {
         loads.push(loadAdminMetrics());
     }
 
-    await Promise.all(loads);
+    const results = await Promise.allSettled(loads);
+    if (state.token !== token) return;
     renderDashboard();
+    if (results.some((result) => result.status === "rejected")) {
+        toast("No se pudieron cargar algunos datos del panel.");
+    }
     if (state.selectedRequest) {
         await selectRequest(state.selectedRequest.id);
     }
@@ -279,7 +326,7 @@ async function refreshDashboard() {
 }
 
 async function loadPublicWalkers() {
-    state.walkers = await api("/api/public/walkers");
+    state.walkers = await api("/api/public/walkers", { authenticated: false });
     renderWalkers();
 }
 
