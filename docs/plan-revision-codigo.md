@@ -1,8 +1,8 @@
 # Plan de revisión del código por funcionalidad
 
-La primera unidad, **unirse y volver a un grupo de búsqueda**, ya se recorrió y corrigió en código. La política D01 distingue salida voluntaria de expulsión; el reingreso revocado ahora pasa por solicitud al creador. Las pruebas unitarias de servicio ya se ejecutaron correctamente; quedan pendientes las pruebas HTTP, concurrencia con PostgreSQL real y validación manual antes de marcarla verificada.
+La revisión de **grupos de búsqueda** cubrió creación y gestión, ingreso y reingreso, chat, notificaciones y sus flujos en el panel web. La política D01 distingue la salida voluntaria de la expulsión y reserva al creador la decisión sobre solicitudes de personas revocadas.
 
-Fecha de revisión: 21 de noviembre de 2026. Base: [catálogo de requisitos](catalogo-requisitos.md) y [matriz de API](matriz-trazabilidad-api.md), contrastados con el código local. La implementación de membresía y solicitudes de reingreso se actualizó; `VolunteerServiceTest` pasó 15/15 casos. Faltan comprobaciones HTTP, PostgreSQL real y notificaciones con proveedores externos.
+Actualización del 28 de noviembre de 2026. Pasaron **191 pruebas de Gradle** con PostgreSQL/PostGIS desechable y **7 de JavaScript** con Node. La suite incluye un flujo HTTP autenticado de ingreso, expulsión, reingreso privado, aprobación y acceso al chat. Se comprobó también la migración de membresías del creador con dos ejecuciones en PostgreSQL. Quedan por comprobar las carreras con transacciones independientes, el uso manual en navegador y la entrega con proveedores externos. [Catálogo de requisitos](catalogo-requisitos.md) · [Matriz de API](matriz-trazabilidad-api.md)
 
 ## Forma de trabajar
 
@@ -25,14 +25,14 @@ Los bloques 1–13 asignan una revisión principal a cada uno de los **141 RF vi
 
 | Bloque | Funcionalidades | Orden dentro del bloque | RF con revisión principal | Motivo |
 | --- | --- | --- | --- | --- |
-| 1 | Membresía en grupos | Join/reingreso → incorporación por gestor → salida → expulsión → concurrencia y notificación de altas. | RF-GRU-001 a RF-GRU-005; RF-GRU-017; RF-NOT-006 | B01, B02 y B05: autorización, consistencia y efectos de una transacción. |
+| 1 | Membresía en grupos | Join/reingreso → incorporación por gestor → salida → expulsión → concurrencia y notificación de altas. | RF-GRU-001 a RF-GRU-005; RF-GRU-017; RF-NOT-006 | Correcciones y pruebas HTTP aplicadas. Quedan escenarios concurrentes y entrega externa. |
 | 2 | Autenticación, planes y administración de usuarios | Registro/plan inicial → login/JWT → identidad/logout → cambio de plan → cada límite y beneficio → listado administrativo. | RF-AUT-001 a RF-AUT-005; RF-PLA-001 a RF-PLA-007; RF-ADM-001 | Identidad y privilegios afectan a todos los módulos; B08 y decisión D02. |
 | 3 | Alertas por WebSocket | Conexión → autenticación → autorización de cada suscripción → publicación al destinatario correcto. | RF-NOT-003 | B09: posible exposición de alertas a otra cuenta o a un visitante. |
 | 4 | Compartir mascotas y cuidadores | Compartir/listar/revocar → crear invitación → aceptar → vigencia → recurrencia → permisos por dato y consultas agregadas. | RF-ACC-001 a RF-ACC-004; RF-TMP-001 a RF-TMP-009 | B03, B04, B13 y B14: permisos y revocación de acceso a ubicación e historial. |
 | 5 | Paseadores, solicitudes y paseos | Alta/aprobación de perfil → solicitud → cotización → decisión → inicio → posiciones → finalización → chat y listados → edición/borrado de perfil. | RF-PAS-001 a RF-PAS-007; RF-SOL-001 a RF-SOL-007; RF-PSE-001 a RF-PSE-006 | B07: estados, actores, precio y coherencia entre solicitud y paseo. |
-| 6 | Creación, consulta y chat de grupos | Crear/editar → visibilidad → detalle y listados → miembros/candidatos → chat → imagen y enlace WhatsApp. | RF-GRU-006 a RF-GRU-016; RF-CHA-001 a RF-CHA-002 | B12 y D04: coherencia de permisos y datos expuestos. Reutiliza membresía revisada en bloque 1. |
+| 6 | Creación, consulta y chat de grupos | Crear/editar → visibilidad → detalle y listados → miembros/candidatos → chat → imagen y enlace WhatsApp. | RF-GRU-006 a RF-GRU-016; RF-CHA-001 a RF-CHA-002 | Correcciones de cuota, permisos, formulario y chat verificadas con pruebas automatizadas. B12 y D04 conservan decisiones de visibilidad y roles. |
 | 7 | Gestión de mascotas | Crear → listar/consultar → editar → vincular terminal → subir/leer imagen → perdida/encontrada → eliminar con dependencias. | RF-MAS-001 a RF-MAS-010 | Propiedad del recurso, datos, archivos y consecuencias del cambio de estado/borrado. |
-| 8 | GPS, ubicaciones e informes | Conexión → tramas/protocolos → ACK → hora/batería → persistencia/colas → posición manual → consultas/rutas → geocodificación → distancias → CSV/PDF. | RF-GPS-001 a RF-GPS-010; RF-LOC-001 a RF-LOC-009 | Correcciones iniciales de ingesta aplicadas y registradas en [revisión funcional](../REVISION_FUNCIONALIDADES.md#revisión-ingesta-gps). B16–B18/D07 mitigadas parcialmente; falta validación compilada, PostgreSQL real, saturación/cierre bajo carga, multi-réplica y el resto de ubicaciones/rutas/informes. |
+| 8 | GPS, ubicaciones e informes | Conexión → tramas/protocolos → ACK → hora/batería → persistencia/colas → posición manual → consultas/rutas → geocodificación → distancias → CSV/PDF. | RF-GPS-001 a RF-GPS-010; RF-LOC-001 a RF-LOC-009 | FIFO en ambos modos, fechas manuales, migración, ACK diferido, sesiones Topin y reintento de geocercas comprobados. Ver [evidencia y alcance pendiente](../REVISION_FUNCIONALIDADES.md#revisión-ingesta-gps). |
 | 9 | Geocercas y alertas persistidas | Crear cada geometría → listar/borrar → evaluar posición → crear alerta → consultar/cerrar. | RF-GEO-001 a RF-GEO-007; RF-ALT-001 a RF-ALT-003 | Permisos, bordes, ruido/repetición, destinatarios y decisión D06. |
 | 10 | Canales y eventos de notificación | Correo → SMS/WhatsApp → pérdida/recuperación → aviso a voluntarios → convocatoria. | RF-NOT-001; RF-NOT-002; RF-NOT-004; RF-NOT-005; RF-NOT-007 | B06 y entrega/fallos de proveedores. Completa los efectos ya inspeccionados en bloques 1, 7 y 9. |
 | 11 | Transit (proyecto separado) | Revisar de forma independiente el servicio hermano `../transit`, su persistencia, seguridad, notificaciones y despliegue. | RF-TRA-001 a RF-TRA-015 | Su README advierte que la autenticación FiruApp no fue trasladada y las notificaciones aún son logs. |
@@ -52,13 +52,14 @@ Objetivo: determinar si cada actor puede entrar, si la respuesta representa corr
 
 | Orden de lectura | Código | Qué vamos a comprobar |
 | --- | --- | --- |
-| 1 | [SearchGroupController.java](../src/main/java/com/example/pettracker/controller/SearchGroupController.java), método `join` | Identidad obtenida de la sesión, searchGroupId recibido, respuesta 200/201 y campos alreadyMember/reactivated. |
+| 1 | [SearchGroupController.java](../src/main/java/com/example/pettracker/controller/SearchGroupController.java), métodos `join` y `myRejoinOptions` | Identidad de la sesión, respuestas 200/201/202, indicadores de membresía y opciones paginadas del solicitante sin datos de contacto. |
 | 2 | [VolunteerService.java](../src/main/java/com/example/pettracker/service/VolunteerService.java), `joinSearchGroupWithResult/canAccessSearchGroup` | Consulta de usuario/grupo/membresía y autorización de cada rama antes de modificar datos. |
-| 3 | [VolunteerService.java](../src/main/java/com/example/pettracker/service/VolunteerService.java), `addVolunteerMembership`; [VolunteerRepository.java](../src/main/java/com/example/pettracker/repository/VolunteerRepository.java) | Reutilización de registro, active, joinedAt, colección del grupo y consultas repetidas. |
+| 3 | [VolunteerService.java](../src/main/java/com/example/pettracker/service/VolunteerService.java), `addVolunteerMembership` y [VolunteerRepository.java](../src/main/java/com/example/pettracker/repository/VolunteerRepository.java) | Reutilización del registro y coherencia de `active`, `revoked` y `joinedAt`. |
 | 4 | [Volunteer.java](../src/main/java/com/example/pettracker/entity/Volunteer.java), [SearchGroup.java](../src/main/java/com/example/pettracker/entity/SearchGroup.java), [schema.sql](../src/main/resources/schema.sql) | Relaciones, restricciones de unicidad, transacción y dos intentos simultáneos. |
 | 5 | [VolunteerService.java](../src/main/java/com/example/pettracker/service/VolunteerService.java), `leaveSearchGroup/removeVolunteer/addVolunteer` | De dónde viene active=false y cómo se autoriza una reincorporación. Inspección de dependencias para entender el join. |
 | 6 | [VolunteerNotificationService.java](../src/main/java/com/example/pettracker/service/VolunteerNotificationService.java), notificaciones de join/reingreso; [SearchGroupChatService.java](../src/main/java/com/example/pettracker/service/SearchGroupChatService.java) | Notificación tras commit, solicitudes repetidas y consecuencias de la membresía para leer/escribir chat. |
-| 7 | [VolunteerServiceTest.java](../src/test/java/com/example/pettracker/service/VolunteerServiceTest.java) y pruebas HTTP/BD que hagan falta | 15 pruebas unitarias pasaron; faltan pruebas HTTP, PostgreSQL real y proveedor de notificaciones para cubrir el contrato completo. |
+| 7 | [VolunteerServiceTest.java](../src/test/java/com/example/pettracker/service/VolunteerServiceTest.java), [SearchGroupControllerTest.java](../src/test/java/com/example/pettracker/controller/SearchGroupControllerTest.java) y [PettrackerApplicationTests.java](../src/test/java/com/example/pettracker/PettrackerApplicationTests.java) | Servicio, contrato HTTP y recorrido autenticado verificados. Pendientes las pruebas concurrentes y la entrega con proveedores. |
+| 8 | [app.js](../src/main/resources/static/app.js) y [search-groups.test.cjs](../src/test/js/search-groups.test.cjs) | Solicitud visible en el panel web, conservación de borradores durante el sondeo, respuestas antiguas descartadas y chat visible si se reemplaza la tarjeta. |
 
 ### Casos que deben quedar explicados y comprobados
 
@@ -70,6 +71,7 @@ Objetivo: determinar si cada actor puede entrar, si la respuesta representa corr
 | Usuario común, grupo PRIVATE, sin membresía | Rechaza sin revelar existencia del grupo, actualmente con 404. |
 | Usuario común, grupo PRIVATE, salida voluntaria | El join propio no reactiva la membresía; requiere que dueño/creador/admin lo incorpore. |
 | Miembro revocado intenta volver | POST join crea una solicitud PENDING y responde 202; los intentos repetidos reutilizan la solicitud pendiente. |
+| Miembro revocado busca opciones privadas | `GET /api/search-groups/my/rejoin-options` devuelve únicamente ID, nombre y solicitud pendiente de sus propias membresías revocadas en grupos activos. |
 | Creador revisa solicitud | Solo el creador puede listar, aprobar o rechazar. Aprobar reactiva la membresía; rechazar la mantiene revocada. Ambos resultados notifican al solicitante. |
 | Admin, dueño u otro miembro intenta decidir | Solo funciona si esa persona también es el creador; los demás reciben 404. |
 | Dueño de mascota, creador o administrador | Verificar su autorización propia aunque no tenga membresía activa. La mera inactividad no debe confundirse con ausencia de todos los permisos. |
@@ -83,9 +85,21 @@ Objetivo: determinar si cada actor puede entrar, si la respuesta representa corr
 
 **D01 resuelta:** una salida voluntaria conserva `revoked=false`; se permite volver por join en público activo o mediante alta de un gestor en privado. Una expulsión conserva `revoked=true`; el miembro crea una solicitud y solo el creador la aprueba o rechaza. La aprobación está bloqueada si el grupo está cerrado.
 
-El esquema marca como revocadas las membresías inactivas preexistentes durante la primera actualización, ya que los datos anteriores no distinguen expulsión de salida voluntaria. Esos miembros tendrán que solicitar reingreso al creador.
+El esquema marca como revocadas las membresías inactivas preexistentes durante la primera actualización, porque los datos anteriores no distinguen expulsión de salida voluntaria. La migración restaura la membresía activa del creador cuando falta o está inactiva y conserva la fecha de ingreso existente. Las solicitudes ordinarias siguen su flujo habitual.
 
-La serialización por grupo, el índice único de membresía y las notificaciones tras commit también se implementaron. Las 15 pruebas de `VolunteerServiceTest` pasaron; faltan comprobaciones HTTP y carreras con PostgreSQL real, además de confirmar correo/SMS con proveedores externos.
+La serialización por grupo, las restricciones de unicidad y las notificaciones tras commit se revisaron en código. La ejecución HTTP con PostgreSQL confirmó el recorrido secuencial de ingreso y reingreso. La comprobación de solicitudes simultáneas sigue pendiente.
+
+### Verificación de regresiones de grupos
+
+- [x] Arranque de Spring y registro de los cinco listeners de notificación después del commit.
+- [x] Ingreso público, repetición, revocación y solicitud de reingreso privado, con aprobación exclusiva del creador.
+- [x] Migración repetible de membresías activas del creador en PostgreSQL.
+- [x] Acceso al historial y última página de chat, incluido el mensaje recién enviado si cambia la tarjeta durante la respuesta.
+- [x] Respuestas web fuera de orden o de una sesión anterior descartadas y borradores conservados durante el sondeo de la bandeja.
+- [x] Pruebas con dobles de envío comprueban que las alertas telefónicas largas se abrevian y que el correo conserva todos los nombres de los grupos.
+- [ ] Simular en navegador los flujos de creación, gestión y reingreso con distintos perfiles.
+- [ ] Ejecutar carreras de alta, cuota y envío de chat frente a cierre o expulsión con conexiones independientes.
+- [ ] Confirmar entregas reales con SMTP/Twilio y acordar privacidad de contactos (D04), cupos tras cierre (D02) y cadencia de avisos entre posiciones GPS (D06).
 
 ## Registro y criterio de cierre
 
@@ -102,4 +116,4 @@ Estados de seguimiento: **Pendiente**, **En revisión**, **Pendiente de decisió
 
 El estado de seguimiento pertenece al trabajo de revisión. Los estados OBS/PAR/DEC/PEN/PROP/EXT del catálogo siguen describiendo la situación del requisito y se actualizan cuando exista evidencia.
 
-Primera unidad implementada, pendiente de verificación: **join/reingreso y solicitud de aprobación**. Siguiente unidad prevista: **incorporación de un miembro por el gestor**, RF-GRU-002.
+**Grupos revisados con hallazgos corregidos y verificación automatizada.** Para cerrar la revisión quedan las comprobaciones manuales y concurrentes registradas arriba y las decisiones de producto del catálogo.

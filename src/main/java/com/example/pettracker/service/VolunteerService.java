@@ -401,6 +401,7 @@ public class VolunteerService {
         volunteerRepository.save(membership);
     }
 
+    // REVIEWED
     @Transactional(readOnly = true)
     public List<VolunteerCandidateDto> searchVolunteerCandidates(
             Long searchGroupId,
@@ -552,6 +553,7 @@ public class VolunteerService {
         }
     }
 
+    // REVIEWED
     private boolean canManageSearchGroup(User user, SearchGroup searchGroup) {
         if (user == null) {
             return false;
@@ -563,6 +565,7 @@ public class VolunteerService {
         return pet != null && pet.getOwner() != null && user.getId().equals(pet.getOwner().getId());
     }
 
+    // REVIEWED
     private boolean isActiveMember(Volunteer membership) {
         return membership != null && Boolean.TRUE.equals(membership.getActive())
                 && !Boolean.TRUE.equals(membership.getRevoked());
@@ -719,10 +722,12 @@ public class VolunteerService {
     /**
      * Gets all active volunteers for a specific search group
      */
+    // REVIEWED
     public List<Volunteer> getActiveVolunteersForGroup(Long searchGroupId) {
         return volunteerRepository.findBySearchGroupIdAndActiveTrue(searchGroupId);
     }
 
+    // REVIEWED
     public List<Volunteer> getActiveVolunteersForGroup(Long searchGroupId, Pageable pageable) {
         return volunteerRepository.findBySearchGroupIdAndActiveTrue(searchGroupId, pageable);
     }
@@ -730,6 +735,7 @@ public class VolunteerService {
     /**
      * Gets all search groups a user is volunteering for
      */
+    // REVIEWED
     public List<SearchGroup> getUserSearchGroups(Long userId) {
         List<Volunteer> volunteers = volunteerRepository.findByUserIdAndActiveTrue(userId);
         return volunteers.stream()
@@ -737,6 +743,7 @@ public class VolunteerService {
             .collect(Collectors.toList());
     }
 
+    // REVIEWED
     public List<SearchGroup> getUserSearchGroups(Long userId, Pageable pageable) {
         List<Volunteer> volunteers = volunteerRepository.findByUserIdAndActiveTrue(userId, pageable);
         return volunteers.stream()

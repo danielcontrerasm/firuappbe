@@ -50,6 +50,7 @@ public class GpsMessageHandler extends SimpleChannelInboundHandler<ByteBuf> {
         log.info("GPS TCP client disconnected remote={}", ctx.channel().remoteAddress());
     }
 
+    // REVIEWED
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf frame) {
         String remoteAddress = String.valueOf(ctx.channel().remoteAddress());
@@ -103,15 +104,19 @@ public class GpsMessageHandler extends SimpleChannelInboundHandler<ByteBuf> {
         }
     }
 
+    // REVIEWED
     private void handleJt808Reply(ChannelHandlerContext ctx, DecodeResult result, String remoteAddress) {
         int sequence = nextReplySequence(ctx);
         if (result.getPosition() != null) {
             // Queue the position before starting any terminal lookup, so a later cache hit cannot overtake it.
+    // REVIEWED
             persistLocation(result.getPosition(), remoteAddress).whenComplete((outcome, error) ->
+    // REVIEWED
                     onEventLoop(ctx, () -> sendJt808Reply(ctx, result, sequence, error == null
                             && (outcome == GpsIngestionResult.PERSISTED || outcome == GpsIngestionResult.REJECTED))));
             return;
         }
+    // REVIEWED
         lookupTerminal(result.getTerminalId()).whenComplete((knownTerminal, lookupError) -> onEventLoop(ctx, () -> {
             boolean success = lookupError == null && Boolean.TRUE.equals(knownTerminal);
             if (!success) {
@@ -122,16 +127,19 @@ public class GpsMessageHandler extends SimpleChannelInboundHandler<ByteBuf> {
         }));
     }
 
+    // REVIEWED
     private CompletableFuture<Boolean> lookupTerminal(String terminalId) {
         CompletableFuture<Boolean> lookup = gpsIngestionService.isKnownTerminalIdAsync(terminalId);
         return lookup != null ? lookup : CompletableFuture.completedFuture(gpsIngestionService.isKnownTerminalId(terminalId));
     }
 
+    // REVIEWED
     private void onEventLoop(ChannelHandlerContext ctx, Runnable action) {
         if (ctx.executor().inEventLoop()) action.run();
         else ctx.executor().execute(action);
     }
 
+    // REVIEWED
     private int nextReplySequence(ChannelHandlerContext ctx) {
         Integer previous = ctx.channel().attr(JT808_REPLY_SEQUENCE).get();
         int sequence = previous == null ? 0 : previous;
@@ -139,11 +147,13 @@ public class GpsMessageHandler extends SimpleChannelInboundHandler<ByteBuf> {
         return sequence;
     }
 
+    // REVIEWED
     private void sendJt808Reply(ChannelHandlerContext ctx, DecodeResult request, int sequence, boolean success) {
         if (!ctx.channel().isActive()) return;
         ctx.writeAndFlush(Unpooled.wrappedBuffer(Jt808Replies.response(request, sequence, success)));
     }
 
+    // REVIEWED
     private void handleAsciiBracketFrame(ChannelHandlerContext ctx, ByteBuf frame, String remoteAddress) {
         String raw = frame.toString(StandardCharsets.US_ASCII);
         // Expensive success-path log: raw device payloads are noisy under live GPS traffic.
@@ -209,6 +219,7 @@ public class GpsMessageHandler extends SimpleChannelInboundHandler<ByteBuf> {
         }
     }
 
+    // REVIEWED
     private CompletableFuture<GpsIngestionResult> persistLocation(GpsPosition position, String remoteAddress) {
         String terminalId = position.getTerminalId();
         if (terminalId == null || terminalId.isBlank()) {
@@ -259,6 +270,7 @@ public class GpsMessageHandler extends SimpleChannelInboundHandler<ByteBuf> {
     }
 
 
+    // REVIEWED
     private CompletableFuture<GpsIngestionResult> enqueueDecodedLocation(
             String protocol,
             String terminalId,
@@ -283,6 +295,7 @@ public class GpsMessageHandler extends SimpleChannelInboundHandler<ByteBuf> {
         return commaIndex < 0 ? payload : payload.substring(0, commaIndex);
     }
 
+    // REVIEWED
     private void writeAsciiAck(ChannelHandlerContext ctx, String protocol, String terminalId,
                                String command, String remoteAddress) {
         if (!ctx.channel().isActive()) return;
@@ -299,6 +312,7 @@ public class GpsMessageHandler extends SimpleChannelInboundHandler<ByteBuf> {
                 });
     }
 
+    // REVIEWED
     private void sendAsciiAckAfterProcessing(ChannelHandlerContext ctx, String protocol, String terminalId,
                                              String command, String remoteAddress,
                                              CompletableFuture<GpsIngestionResult> persistence) {

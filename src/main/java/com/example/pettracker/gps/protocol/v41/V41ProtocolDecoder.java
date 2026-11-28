@@ -374,6 +374,7 @@ public class V41ProtocolDecoder {
         return header;
     }
 
+    // REVIEWED
     private GpsPosition decodeLocation(ByteBuf buffer, Jt808Header header, String rawHex) {
 
         ensureReadable(buffer, 28);

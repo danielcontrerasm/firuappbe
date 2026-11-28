@@ -157,18 +157,21 @@ public class PetService {
         return image;
     }
 
+    // REVIEWED
     @Transactional
     public void delete(Long id, Authentication authentication) {
         requireManageablePet(id, authentication);
         delete(id);
     }
 
+    // REVIEWED
     @Transactional
     public PetDto markPetAsLost(Long id, Authentication authentication) {
         requireManageablePet(id, authentication);
         return petMapper.toDtoWithNeighborhood(markPetAsLost(id));
     }
 
+    // REVIEWED
     @Transactional
     public PetDto markPetAsFound(Long id, Authentication authentication) {
         requireManageablePet(id, authentication);
@@ -385,6 +388,7 @@ public class PetService {
         return petWalkDistanceService.getWeeklyDistance(id, weekStart);
     }
 
+    // REVIEWED
     @Transactional
     public LocationDTO addLocation(Long id, LocationRequest request, Authentication authentication) {
         Pet pet = requireManageablePet(id, authentication);
@@ -587,6 +591,7 @@ public class PetService {
         }
     }
 
+    // REVIEWED
     @Transactional
     public void delete(Long id) {
         if (searchGroupRepository != null && searchGroupRepository.existsByPetId(id)) {
@@ -607,6 +612,7 @@ public class PetService {
     // ... existing code ...
 
 
+    // REVIEWED
     public Pet markPetAsLost(Long petId) {
         log.info("Entered markPetAsLost in PetService with petId: {}", petId);
         Pet pet = petRepository.findById(petId)
@@ -621,6 +627,7 @@ public class PetService {
         return updatedPet;
     }
 
+    // REVIEWED
     public Pet markPetAsFound(Long petId) {
         Pet pet = petRepository.findById(petId)
                 .orElseThrow(() -> new RuntimeException("Pet not found"));

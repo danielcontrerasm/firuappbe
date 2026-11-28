@@ -69,6 +69,7 @@ public final class TopinSessionHandler extends SimpleChannelInboundHandler<Topin
         this.syncTimeOnLogin = syncTimeOnLogin;
     }
 
+    // REVIEWED
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, TopinPacket packet) {
         if (!ctx.channel().isActive()) return;
@@ -85,6 +86,7 @@ public final class TopinSessionHandler extends SimpleChannelInboundHandler<Topin
         processPacket(ctx, packet, receivedAt);
     }
 
+    // REVIEWED
     private void processPacket(ChannelHandlerContext ctx, TopinPacket packet, Instant receivedAt) {
         if (!ctx.channel().isActive()) return;
         TopinMessage message = TopinParser.parse(packet);
@@ -132,6 +134,7 @@ public final class TopinSessionHandler extends SimpleChannelInboundHandler<Topin
                 acknowledgementAfterIngestion));
     }
 
+    // REVIEWED
     private void beginLoginLookup(ChannelHandlerContext ctx, TopinMessage.Login login, Instant receivedAt) {
         loginLookupPending = true;
         if (autoReadBeforeLoginLookup == null) {
@@ -150,6 +153,7 @@ public final class TopinSessionHandler extends SimpleChannelInboundHandler<Topin
                 () -> finishLoginLookup(ctx, login, receivedAt, Boolean.TRUE.equals(known), error)));
     }
 
+    // REVIEWED
     private void finishLoginLookup(ChannelHandlerContext ctx, TopinMessage.Login login,
                                    Instant receivedAt, boolean known, Throwable error) {
         if (!ctx.channel().isActive()) return;
@@ -182,6 +186,7 @@ public final class TopinSessionHandler extends SimpleChannelInboundHandler<Topin
         }
     }
 
+    // REVIEWED
     private void rejectLogin(ChannelHandlerContext ctx) {
         loginLookupPending = false;
         autoReadBeforeLoginLookup = null;
@@ -190,6 +195,7 @@ public final class TopinSessionHandler extends SimpleChannelInboundHandler<Topin
         ctx.close();
     }
 
+    // REVIEWED
     private void runOnEventLoop(ChannelHandlerContext ctx, Runnable action) {
         if (ctx.executor().inEventLoop()) action.run();
         else ctx.executor().execute(action);

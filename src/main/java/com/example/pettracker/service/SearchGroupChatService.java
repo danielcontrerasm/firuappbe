@@ -17,6 +17,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -42,24 +43,35 @@ public class SearchGroupChatService {
         this.currentUserService = currentUserService;
     }
 
+    // REVIEWED
     @Transactional(readOnly = true)
     public List<SearchGroupMessageDto> listMessages(
             Authentication authentication,
             Long searchGroupId,
             int page,
             int size) {
-        User current = currentUserService.require(authentication);
-        SearchGroup group = findGroup(searchGroupId);
-        requireChatAccess(current, group);
-
-        return messageRepository.findBySearchGroupIdOrderByCreatedAtAscIdAsc(
-                        searchGroupId,
-                        pageRequest(page, size))
-                .stream()
-                .map(this::toDto)
-                .toList();
+        requireChatAccess(currentUserService.require(authentication), findGroup(searchGroupId));
+        return readMessages(searchGroupId, PageRequest.of(Math.max(page, 0), pageSize(size)));
     }
 
+    // REVIEWED
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public MessagePage listLatestMessages(Authentication authentication, Long searchGroupId, int size) {
+        requireChatAccess(currentUserService.require(authentication), findGroup(searchGroupId));
+
+        int pageSize = pageSize(size);
+        long count = messageRepository.countBySearchGroupId(searchGroupId);
+        int page = Math.toIntExact(Math.max(0, count - 1) / pageSize);
+        List<SearchGroupMessageDto> messages = count == 0
+                ? List.of()
+                : readMessages(searchGroupId, PageRequest.of(page, pageSize));
+        return new MessagePage(page, messages);
+    }
+
+    public record MessagePage(int page, List<SearchGroupMessageDto> messages) {
+    }
+
+    // REVIEWED
     @Transactional
     public SearchGroupMessageDto addMessage(
             Authentication authentication,
@@ -90,11 +102,13 @@ public class SearchGroupChatService {
         return toDto(message);
     }
 
+    // REVIEWED
     private SearchGroup findGroup(Long searchGroupId) {
         return searchGroupRepository.findById(searchGroupId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Search group not found"));
     }
 
+    // REVIEWED
     private void requireChatAccess(User current, SearchGroup group) {
         if (current.getRole() == User.Role.ADMIN) {
             return;
@@ -115,12 +129,20 @@ public class SearchGroupChatService {
         }
     }
 
-    private Pageable pageRequest(int page, int size) {
-        int safePage = Math.max(page, 0);
-        int safeSize = Math.max(1, Math.min(size <= 0 ? DEFAULT_PAGE_SIZE : size, MAX_PAGE_SIZE));
-        return PageRequest.of(safePage, safeSize);
+    // REVIEWED
+    private int pageSize(int size) {
+        return size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
     }
 
+    // REVIEWED
+    private List<SearchGroupMessageDto> readMessages(Long searchGroupId, Pageable pageable) {
+        return messageRepository.findBySearchGroupIdOrderByCreatedAtAscIdAsc(searchGroupId, pageable)
+                .stream()
+                .map(this::toDto)
+                .toList();
+    }
+
+    // REVIEWED
     private SearchGroupMessageDto toDto(SearchGroupMessage message) {
         User sender = message.getSender();
         SearchGroup group = message.getSearchGroup();

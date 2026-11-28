@@ -31,6 +31,9 @@ import java.util.stream.Collectors;
 @Slf4j
 public class VolunteerNotificationService {
 
+    // Use UTF-16 length so the phone body stays comfortably within Twilio's Unicode SMS limit.
+    private static final int MAX_PHONE_ALERT_LENGTH = 640;
+
     private final NotificationService notificationService;
     private final VolunteerRepository volunteerRepository;
     private final VolunteerRejoinRequestRepository rejoinRequestRepository;
@@ -234,9 +237,11 @@ public class VolunteerNotificationService {
 
         String petName = pet.getName() == null || pet.getName().isBlank() ? "your pet" : pet.getName();
         boolean lost = "LOST".equalsIgnoreCase(alertType);
-        String eventMessage = lost
-                ? petName + " has been marked as lost. Please open FiruApp to coordinate with your group."
-                : petName + " triggered a geofence alert. Please open FiruApp to coordinate with your group.";
+        String eventDetail = lost
+                ? " has been marked as lost. Please open FiruApp to coordinate with your group."
+                : " triggered a geofence alert. Please open FiruApp to coordinate with your group.";
+        String eventMessage = petName + eventDetail;
+        String phoneSummary = eventMessage.length() <= MAX_PHONE_ALERT_LENGTH ? eventMessage : "Your pet" + eventDetail;
         String subject = (lost ? "Lost pet update: " : "Geofence alert: ") + petName;
 
         for (List<Volunteer> memberships : membershipsByUser.values()) {
@@ -253,7 +258,8 @@ public class VolunteerNotificationService {
                     notificationService.sendEmail(user.getEmail(), subject, message);
                 }
                 if (user.getPhone() != null && !user.getPhone().isBlank()) {
-                    notificationService.sendPhoneNotification(user.getPhone(), message);
+                    String phoneMessage = message.length() <= MAX_PHONE_ALERT_LENGTH ? message : phoneSummary;
+                    notificationService.sendPhoneNotification(user.getPhone(), phoneMessage);
                 }
             } catch (Exception exception) {
                 log.warn("Could not notify group member userId={} petId={}", user.getId(), pet.getId(), exception);

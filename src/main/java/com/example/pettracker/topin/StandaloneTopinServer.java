@@ -54,6 +54,7 @@ public final class StandaloneTopinServer {
         }
     }
 
+    // REVIEWED
     static void installPipeline(ChannelPipeline pipeline, Set<String> devices, TopinReplyProfile profile,
                                 int readIdleSeconds, Consumer<TopinDeviceEvent> events) {
         TopinPipeline.install(pipeline, devices::contains, profile, readIdleSeconds);

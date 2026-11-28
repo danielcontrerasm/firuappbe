@@ -109,6 +109,23 @@ class PettrackerApplicationTests {
                         .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isEmpty());
+
+        String messagesPath = groupPath + "/messages";
+        for (String body : new String[]{"Checking the park", "Checked the park"}) {
+            mvc.perform(post(messagesPath).header(HttpHeaders.AUTHORIZATION, volunteerToken)
+                            .contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
+                            .content(json.createObjectNode().put("body", body).toString()))
+                    .andExpect(status().isCreated());
+        }
+        mvc.perform(get(messagesPath + "/latest").param("size", "1")
+                        .header(HttpHeaders.AUTHORIZATION, volunteerToken).accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.messages[0].body").value("Checked the park"));
+        mvc.perform(get(messagesPath).param("size", "1")
+                        .header(HttpHeaders.AUTHORIZATION, volunteerToken).accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].body").value("Checking the park"));
     }
 
     private User createGroupTestUser(String name) {

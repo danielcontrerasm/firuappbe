@@ -25,6 +25,7 @@ public interface VolunteerRepository extends JpaRepository<Volunteer, Long> {
             WHERE v.searchGroup.id IN :groupIds AND v.active = true
             GROUP BY v.searchGroup.id
             """)
+    // REVIEWED
     List<ActiveMemberCount> findActiveMemberCounts(@Param("groupIds") Collection<Long> groupIds);
 
     interface ActiveMemberCount {
@@ -60,5 +61,6 @@ public interface VolunteerRepository extends JpaRepository<Volunteer, Long> {
               AND v.active = true
               AND UPPER(COALESCE(g.status, 'ACTIVE')) = 'ACTIVE'
             """)
+    // REVIEWED
     List<Volunteer> findActiveMembersOfActiveGroupsByPetId(@Param("petId") Long petId);
 }

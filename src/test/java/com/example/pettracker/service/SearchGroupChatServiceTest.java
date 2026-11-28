@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -69,13 +71,58 @@ class SearchGroupChatServiceTest {
                 .id(9L).searchGroup(group).sender(member).body("Earlier update").build();
         when(messageRepository.findBySearchGroupIdOrderByCreatedAtAscIdAsc(50L, PageRequest.of(0, 50)))
                 .thenReturn(List.of(oldMessage));
+        when(messageRepository.countBySearchGroupId(50L)).thenReturn(1L);
 
         var messages = service.listMessages(authentication, 50L, 0, 50);
+        var latest = service.listLatestMessages(authentication, 50L, 50);
         var exception = assertThrows(ResponseStatusException.class,
                 () -> service.addMessage(authentication, 50L, new SearchGroupMessageRequest("New update")));
 
         assertEquals(List.of("Earlier update"), messages.stream().map(message -> message.body()).toList());
+        assertEquals(messages, latest.messages());
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
         verify(messageRepository, never()).save(any(SearchGroupMessage.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"20, 20, 0, 20", "21, 20, 1, 20", "40, 20, 1, 20", "51, 0, 1, 50", "201, 201, 1, 200"})
+    void latestMessagesUseTheSamePageBoundariesAsHistory(
+            long messageCount, int requestedSize, int expectedPage, int expectedSize) {
+        when(groupRepository.findById(50L)).thenReturn(Optional.of(group));
+        when(messageRepository.countBySearchGroupId(50L)).thenReturn(messageCount);
+        SearchGroupMessage newest = SearchGroupMessage.builder()
+                .id(messageCount).searchGroup(group).sender(member).body("Latest update").build();
+        when(messageRepository.findBySearchGroupIdOrderByCreatedAtAscIdAsc(
+                50L, PageRequest.of(expectedPage, expectedSize))).thenReturn(List.of(newest));
+
+        var latest = service.listLatestMessages(authentication, 50L, requestedSize);
+
+        assertEquals(expectedPage, latest.page());
+        assertEquals(List.of(messageCount), latest.messages().stream().map(message -> message.id()).toList());
+    }
+
+    @Test
+    void emptyHistoryHasAnEmptyLatestPageAtIndexZero() {
+        when(groupRepository.findById(50L)).thenReturn(Optional.of(group));
+
+        var latest = service.listLatestMessages(authentication, 50L, 20);
+
+        assertEquals(0, latest.page());
+        assertEquals(List.of(), latest.messages());
+        verify(messageRepository, never()).findBySearchGroupIdOrderByCreatedAtAscIdAsc(any(), any());
+    }
+
+    @Test
+    void revokedMemberOfPublicGroupCannotReadLatestMessages() {
+        group.setVisibility("PUBLIC");
+        membership.setActive(false);
+        membership.setRevoked(true);
+        when(groupRepository.findById(50L)).thenReturn(Optional.of(group));
+
+        var exception = assertThrows(ResponseStatusException.class,
+                () -> service.listLatestMessages(authentication, 50L, 20));
+
+        assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+        verify(messageRepository, never()).countBySearchGroupId(any());
     }
 }

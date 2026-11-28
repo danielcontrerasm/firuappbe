@@ -8,6 +8,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface SearchGroupMessageRepository extends JpaRepository<SearchGroupMessage, Long> {
 
+    // REVIEWED
+    long countBySearchGroupId(Long searchGroupId);
+
+    // REVIEWED
     @EntityGraph(attributePaths = {"searchGroup", "sender"})
     List<SearchGroupMessage> findBySearchGroupIdOrderByCreatedAtAscIdAsc(Long searchGroupId, Pageable pageable);
 }

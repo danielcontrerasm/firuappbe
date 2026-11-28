@@ -161,6 +161,7 @@ public class SearchGroupController {
         return searchGroupMapper.toDto(closed, user);
     }
 
+    // REVIEWED
     @GetMapping("/{searchGroupId}")
     @Transactional(readOnly = true)
     public ResponseEntity<SearchGroupDto> getById(
@@ -180,6 +181,7 @@ public class SearchGroupController {
         return ResponseEntity.ok(searchGroupMapper.toDto(group, user));
     }
 
+    // REVIEWED
     @GetMapping("/{searchGroupId}/image")
     @Transactional(readOnly = true)
     public ResponseEntity<byte[]> getImage(
@@ -203,6 +205,7 @@ public class SearchGroupController {
                 .body(image.data());
     }
 
+    // REVIEWED
     @GetMapping
     @Transactional(readOnly = true)
     public List<SearchGroupDto> listAll(
@@ -217,6 +220,7 @@ public class SearchGroupController {
         return searchGroupMapper.toDtos(groups, user);
     }
 
+    // REVIEWED
     @GetMapping("/pet/{petId}")
     @Transactional(readOnly = true)
     public List<SearchGroupDto> listForPet(
@@ -319,6 +323,7 @@ public class SearchGroupController {
         return ResponseEntity.noContent().build();
     }
 
+    // REVIEWED
     @GetMapping("/{searchGroupId}/member-candidates")
     public List<VolunteerCandidateDto> memberCandidates(
             @PathVariable Long searchGroupId,
@@ -345,6 +350,7 @@ public class SearchGroupController {
         return ResponseEntity.noContent().build();
     }
 
+    // REVIEWED
     @GetMapping("/{searchGroupId}/volunteers")
     public List<VolunteerDto> volunteers(
             @PathVariable Long searchGroupId,
@@ -367,6 +373,7 @@ public class SearchGroupController {
                 .toList();
     }
 
+    // REVIEWED
     @GetMapping("/my")
     @Transactional(readOnly = true)
     public List<SearchGroupDto> myGroups(
@@ -377,6 +384,7 @@ public class SearchGroupController {
         return searchGroupMapper.toDtos(volunteerService.getUserSearchGroups(user.getId(), pageRequest(page, size)), user);
     }
 
+    // REVIEWED
     @GetMapping("/my/rejoin-options")
     @Transactional(readOnly = true)
     public List<SearchGroupRejoinOptionDto> myRejoinOptions(
@@ -388,12 +396,14 @@ public class SearchGroupController {
                 user.getId(), Status.PENDING, pageRequest(page, size).withSort(Sort.unsorted()));
     }
 
+    // REVIEWED
     private PageRequest pageRequest(int page, int size) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
         return PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "id"));
     }
 
+    // REVIEWED
     private Pageable candidatePageRequest(int page, int size) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.max(1, Math.min(size, MAX_CANDIDATE_PAGE_SIZE));

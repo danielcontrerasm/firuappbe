@@ -19,6 +19,7 @@ public class LostPetNotificationService {
     private final VolunteerNotificationService volunteerNotificationService;
 
     /** Sends notifications to the owner and active search groups when a pet is marked as lost. */
+    // REVIEWED
     @Transactional(readOnly = true)
     public void notifyPetLost(Long petId) {
         Pet pet = loadPet(petId);
@@ -37,6 +38,7 @@ public class LostPetNotificationService {
     /**
      * Sends notification when a lost pet is found
      */
+    // REVIEWED
     @Transactional(readOnly = true)
     public void notifyPetFound(Long petId) {
         Pet pet = loadPet(petId);
@@ -97,6 +99,7 @@ public class LostPetNotificationService {
         log.info("All notifications sent - pet found: {}", pet.getId());
     }
 
+    // REVIEWED
     private Pet loadPet(Long petId) {
         if (petId == null) {
             return null;

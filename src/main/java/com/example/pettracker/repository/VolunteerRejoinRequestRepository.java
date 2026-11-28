@@ -25,6 +25,7 @@ public interface VolunteerRejoinRequestRepository extends JpaRepository<Voluntee
             GROUP BY v.id, g.id, g.groupName
             ORDER BY v.id DESC
             """)
+    // REVIEWED
     List<SearchGroupRejoinOptionDto> findRejoinOptions(
             @Param("userId") Long userId,
             @Param("pendingStatus") Status pendingStatus,

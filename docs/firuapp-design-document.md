@@ -305,6 +305,8 @@ sequenceDiagram
 
 Executor/queue saturation and persistence errors withhold a positive location ACK so devices can retry; the optional queue remains volatile and drains for up to 30 seconds at shutdown. GPS ingestion now rejects invalid fixes, out-of-range coordinates, timestamps outside the shared freshness window, and duplicate/out-of-order points. A cache miss starts a bounded asynchronous terminal lookup; Netty event loops do not query PostgreSQL. See the updated ingestion behavior and remaining deployment limits in the [requirements catalog](catalogo-requisitos.md).
 
+Per terminal, both ingestion modes queue fixes in arrival order. Several terminals can be processed concurrently within one instance. The timestamp check reads collar-origin rows only, so manual and unclassified historical rows stay in history without affecting collar ordering. If geofence submission is rejected after the fix is committed, GPS still reports success and schedules a retry in a separate bounded memory queue. Topin restores the original channel read setting after processing queued logins, and the diagnostic listener sends its position ACK directly.
+
 ### 13.2 Manual Location Update
 
 ```mermaid
