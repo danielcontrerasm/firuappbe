@@ -6,13 +6,12 @@ import com.example.pettracker.dto.AuthDTOs.ResendVerificationRequest;
 import com.example.pettracker.dto.AuthDTOs.TokenResponse;
 import com.example.pettracker.entity.User;
 import com.example.pettracker.security.JwtProvider;
+import com.example.pettracker.service.EmailAddressValidator;
 import com.example.pettracker.service.UserService;
 import com.example.pettracker.service.LoginDemoDataService;
 import com.example.pettracker.service.EmailVerificationService;
 import com.example.pettracker.dto.AuthDTOs.MessageResponse;
 import com.example.pettracker.dto.AuthDTOs.EmailActionResponse;
-import jakarta.mail.internet.AddressException;
-import jakarta.mail.internet.InternetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -52,7 +51,7 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<EmailActionResponse> register(@RequestBody RegisterRequest request) {
-        String email = normalizeEmail(request.getEmail());
+        String email = EmailAddressValidator.requireValid(request.getEmail());
         String name = request.getName() == null ? "" : request.getName().strip();
         if (name.isEmpty() || name.length() > 255) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Name must have between 1 and 255 characters");
@@ -103,7 +102,7 @@ public class AuthController {
 
     @PostMapping("/resend-verification")
     public ResponseEntity<MessageResponse> resendVerification(@RequestBody ResendVerificationRequest request) {
-        userService.findByEmail(normalizeEmail(request.email()))
+        userService.findByEmail(EmailAddressValidator.requireValid(request.email()))
                 .filter(user -> !user.isEmailVerified())
                 .ifPresent(emailVerificationService::sendVerificationEmail);
         return ResponseEntity.ok(new MessageResponse(
@@ -112,7 +111,11 @@ public class AuthController {
 
     @PostMapping("/login")
     public TokenResponse login(@RequestBody LoginRequest request) {
-        User user = userService.findByEmail(normalizeEmail(request.getEmail()))
+        String email = request.getEmail();
+        if (email == null || email.isBlank()) {
+            throw invalidCredentials();
+        }
+        User user = userService.findByEmail(email.trim().toLowerCase(Locale.ROOT))
                 .orElseThrow(this::invalidCredentials);
 
         String password = request.getPassword();
@@ -125,22 +128,6 @@ public class AuthController {
 
         loginDemoDataService.seedForLogin(user);
         return new TokenResponse(jwtProvider.generateToken(user.getEmail()));
-    }
-
-    private String normalizeEmail(String email) {
-        String normalized = email == null ? "" : email.strip().toLowerCase(Locale.ROOT);
-        if (normalized.length() <= 255 && normalized.contains("@")) {
-            try {
-                InternetAddress address = new InternetAddress(normalized, true);
-                address.validate();
-                if (normalized.equals(address.getAddress())) {
-                    return normalized;
-                }
-            } catch (AddressException ignored) {
-                // Return the same validation error for all malformed addresses.
-            }
-        }
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A valid email address is required");
     }
 
     private ResponseStatusException registrationConflict() {

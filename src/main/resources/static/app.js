@@ -1,5 +1,6 @@
 const SEARCH_GROUP_PAGE_SIZE = 50;
 let searchGroupLoadVersion = 0;
+let sessionVersion = 0;
 const groupChatLoads = new Map();
 
 const state = {
@@ -166,6 +167,22 @@ async function api(path, { authenticated = true, ...options } = {}) {
     return data;
 }
 
+function captureSession() {
+    const version = sessionVersion;
+    const token = state.token;
+    return () => version === sessionVersion && token === state.token;
+}
+
+async function loadForSession(request, apply) {
+    const isCurrentSession = captureSession();
+    try {
+        const data = await request(isCurrentSession);
+        if (isCurrentSession()) await apply(data);
+    } catch (error) {
+        if (isCurrentSession()) throw error;
+    }
+}
+
 function setToken(token) {
     if (state.token !== token) {
         clearSessionData();
@@ -175,6 +192,7 @@ function setToken(token) {
 }
 
 function clearSessionData() {
+    sessionVersion++;
     groupChatLoads.clear();
     state.me = null;
     state.pets = [];
@@ -191,16 +209,52 @@ function clearSessionData() {
     state.adminMetrics = null;
     state.selectedRequest = null;
     state.selectedWalk = null;
+    clearSessionPanels();
+    renderSession();
+    renderDashboard();
+}
+
+function clearSessionPanels() {
+    [
+        el.adminWalkers,
+        el.adminMetrics,
+        el.walkerProfileCard,
+        el.ownerRequests,
+        el.walkerRequests,
+        el.walkerDogWalks,
+        el.petsList,
+        el.alertsList,
+        el.searchGroupsList,
+        el.rejoinOptionsList,
+        el.requestDetail,
+        el.requestActions,
+        el.messagesList,
+        el.mapMeta,
+        document.getElementById("temporaryAccessList")
+    ].forEach((container) => {
+        container.innerHTML = "";
+    });
+    el.alertsPanel.hidden = true;
+    el.conversationPanel.hidden = true;
+    el.conversationTitle.textContent = "";
+    document.getElementById("messageForm").reset();
+    el.mapPanel.hidden = true;
+    el.mapTitle.textContent = "";
+    el.sendMyPositionBtn.hidden = true;
+    el.completeWalkBtn.hidden = true;
+    if (state.map) state.map.remove();
+    state.map = null;
+    state.mapLine = null;
+    state.mapMarkers = [];
+    renderSearchGroupPetOptions();
+    renderPetShareOptions();
+    renderTemporaryAccessPetOptions();
 }
 
 function logout() {
     state.token = "";
     clearSessionData();
     localStorage.removeItem("pettrackerToken");
-    renderSession();
-    renderDashboard();
-    renderRequestDetail();
-    renderDogWalkMap([]);
     toast("Sesión cerrada.");
 }
 
@@ -271,16 +325,16 @@ async function applyWalker(event) {
 }
 
 async function loadSession() {
-    const token = state.token;
+    const isCurrentSession = captureSession();
     let user;
     try {
         user = await api("/api/me");
     } catch (error) {
-        if (state.token !== token) return false;
+        if (!isCurrentSession()) return false;
         if (error.status === 401 || error.status === 403) logout();
         throw error;
     }
-    if (state.token !== token) return false;
+    if (!isCurrentSession()) return false;
     state.me = user;
     renderSession();
     renderDashboard();
@@ -288,10 +342,10 @@ async function loadSession() {
 }
 
 async function refreshDashboard() {
-    const token = state.token;
-    if (!token || !state.me) {
+    if (!state.token || !state.me) {
         return;
     }
+    const isCurrentSession = captureSession();
     const loads = [
         loadPublicWalkers(),
         loadRequests(),
@@ -312,7 +366,7 @@ async function refreshDashboard() {
     }
 
     const results = await Promise.allSettled(loads);
-    if (state.token !== token) return;
+    if (!isCurrentSession()) return;
     renderDashboard();
     if (results.some((result) => result.status === "rejected")) {
         toast("No se pudieron cargar algunos datos del panel.");
@@ -320,7 +374,7 @@ async function refreshDashboard() {
     if (state.selectedRequest) {
         await selectRequest(state.selectedRequest.id);
     }
-    if (state.selectedWalk) {
+    if (isCurrentSession() && state.selectedWalk) {
         await selectDogWalk(state.selectedWalk.id);
     }
 }
@@ -331,22 +385,24 @@ async function loadPublicWalkers() {
 }
 
 async function loadAlerts() {
-    state.alerts = await api("/api/alerts");
-    renderAlerts();
+    await loadForSession(() => api("/api/alerts"), (alerts) => {
+        state.alerts = alerts;
+        renderAlerts();
+    });
 }
 
 // REVIEWED
 async function loadSearchGroups(groupPage = state.searchGroupPage, rejoinPage = state.rejoinOptionsPage) {
     const version = ++searchGroupLoadVersion;
-    const token = state.token;
+    const isCurrentSession = captureSession();
     const pages = await Promise.all([
-        loadSearchGroupPage("/api/search-groups", groupPage),
-        loadSearchGroupPage("/api/search-groups/my/rejoin-options", rejoinPage)
+        loadSearchGroupPage("/api/search-groups", groupPage, isCurrentSession),
+        loadSearchGroupPage("/api/search-groups/my/rejoin-options", rejoinPage, isCurrentSession)
     ]).catch((error) => {
-        if (version === searchGroupLoadVersion && state.token === token) throw error;
+        if (version === searchGroupLoadVersion && isCurrentSession()) throw error;
         return null;
     });
-    if (!pages || version !== searchGroupLoadVersion || state.token !== token) return;
+    if (!pages || version !== searchGroupLoadVersion || !isCurrentSession()) return;
     const [groups, rejoinOptions] = pages;
     state.searchGroups = groups.items;
     state.searchGroupPage = groups.page;
@@ -356,9 +412,9 @@ async function loadSearchGroups(groupPage = state.searchGroupPage, rejoinPage = 
 }
 
 // REVIEWED
-async function loadSearchGroupPage(path, page) {
+async function loadSearchGroupPage(path, page, isCurrentSession) {
     const items = await api(`${path}?page=${page}&size=${SEARCH_GROUP_PAGE_SIZE}`);
-    if (items.length || page === 0) return { items, page };
+    if (!isCurrentSession() || items.length || page === 0) return { items, page };
     const previousPage = page - 1;
     return { items: await api(`${path}?page=${previousPage}&size=${SEARCH_GROUP_PAGE_SIZE}`), page: previousPage };
 }
@@ -368,16 +424,18 @@ async function refreshSearchGroups() {
     if (!state.token || !state.me) {
         return;
     }
+    const isCurrentSession = captureSession();
     try {
         await loadSearchGroups();
-        toast("Grupos de búsqueda actualizados.");
+        if (isCurrentSession()) toast("Grupos de búsqueda actualizados.");
     } catch (error) {
-        toast(error.message);
+        if (isCurrentSession()) toast(error.message);
     }
 }
 
 // REVIEWED
 async function handleSearchGroupClick(event) {
+    const isCurrentSession = captureSession();
     const pageButton = event.target.closest("[data-search-group-page]");
     if (pageButton) {
         pageButton.disabled = true;
@@ -389,7 +447,7 @@ async function handleSearchGroupClick(event) {
                 await loadSearchGroups(page);
             }
         } catch (error) {
-            toast(error.message);
+            if (isCurrentSession()) toast(error.message);
         } finally {
             pageButton.disabled = false;
         }
@@ -405,12 +463,13 @@ async function handleSearchGroupClick(event) {
             await api(`/api/search-groups/${groupId}/rejoin-requests/${requestId}/${action}`, {
                 method: "POST"
             });
+            if (!isCurrentSession()) return;
             toast(action === "approve" ? "Solicitud aprobada. El miembro volvió al grupo." : "Solicitud rechazada.");
             await loadSearchGroups();
-            await loadPendingRejoinRequests(groupId);
+            if (isCurrentSession()) await loadPendingRejoinRequests(groupId);
         } catch (error) {
             decisionButton.disabled = false;
-            toast(error.message);
+            if (isCurrentSession()) toast(error.message);
         }
         return;
     }
@@ -421,7 +480,7 @@ async function handleSearchGroupClick(event) {
         try {
             await loadPendingRejoinRequests(requestsButton.dataset.showRejoinRequests);
         } catch (error) {
-            toast(error.message);
+            if (isCurrentSession()) toast(error.message);
         } finally {
             requestsButton.disabled = false;
         }
@@ -446,6 +505,7 @@ async function handleSearchGroupClick(event) {
             if (groupAction === "remove-member"
                     && !window.confirm("¿Retirar a este voluntario del grupo?")) return;
             const response = await applyGroupAction(path, groupAction, button.dataset.userId);
+            if (!isCurrentSession()) return;
             toast(response?.message || {
                 close: "Grupo cerrado. El historial se conserva.",
                 reopen: "Grupo reabierto.",
@@ -454,10 +514,10 @@ async function handleSearchGroupClick(event) {
                 join: "Solicitud procesada."
             }[groupAction]);
             await loadSearchGroups();
-            if (groupAction === "remove-member") await loadGroupRoster(groupId);
+            if (isCurrentSession() && groupAction === "remove-member") await loadGroupRoster(groupId);
         }
     } catch (error) {
-        toast(error.message);
+        if (isCurrentSession()) toast(error.message);
     } finally {
         button.disabled = false;
     }
@@ -484,23 +544,25 @@ async function handleSearchGroupForm(event) {
     const submit = form.querySelector('button[type="submit"]');
     if (submit.disabled) return;
     const payload = formToObject(form);
+    const isCurrentSession = captureSession();
     submit.disabled = true;
     try {
         if (groupForm === "message") {
-            const token = state.token;
             const savedMessage = await api(`${path}/messages`, { method: "POST", body: JSON.stringify(payload) });
-            if (state.token !== token) return;
+            if (!isCurrentSession()) return;
             form.reset();
             toast("Mensaje enviado.");
             await loadGroupChat(groupId, undefined, savedMessage);
         } else if (groupForm === "member") {
             await api(`${path}/volunteers/${encodeURIComponent(payload.userId)}`, { method: "POST" });
+            if (!isCurrentSession()) return;
             form.reset();
             toast("Voluntario agregado.");
             await loadSearchGroups();
-            await loadGroupRoster(groupId);
+            if (isCurrentSession()) await loadGroupRoster(groupId);
         } else if (groupForm === "candidates") {
             const candidates = await api(`${path}/member-candidates?q=${encodeURIComponent(payload.q)}`);
+            if (!isCurrentSession()) return;
             const results = form.querySelector("[data-candidate-results]");
             results.replaceChildren(...candidates.map((user) => {
                 const match = document.createElement("li");
@@ -510,11 +572,12 @@ async function handleSearchGroupForm(event) {
             form.querySelector("[data-no-candidates]").hidden = candidates.length > 0;
         } else if (groupForm === "edit") {
             await api(path, { method: "PUT", body: JSON.stringify(payload) });
+            if (!isCurrentSession()) return;
             toast("Grupo actualizado.");
             await loadSearchGroups();
         }
     } catch (error) {
-        toast(error.message);
+        if (isCurrentSession()) toast(error.message);
     } finally {
         submit.disabled = false;
     }
@@ -526,8 +589,8 @@ async function loadGroupChat(groupId, page, savedMessage) {
     if (!el.searchGroupsList.querySelector(selector)) return;
     const load = {};
     groupChatLoads.set(groupId, load);
-    const token = state.token;
-    const isCurrent = () => state.token === token && groupChatLoads.get(groupId) === load;
+    const isCurrentSession = captureSession();
+    const isCurrent = () => isCurrentSession() && groupChatLoads.get(groupId) === load;
     const path = `/api/search-groups/${groupId}/messages`;
     const latest = page === undefined;
     let history;
@@ -575,8 +638,8 @@ async function loadGroupRoster(groupId, page = 0) {
     const group = state.searchGroups.find((entry) => String(entry.id) === groupId);
     const container = el.searchGroupsList.querySelector(`[data-group-roster="${groupId}"]`);
     if (!container || !group?.canViewRoster) return;
-    const members = await api(`/api/search-groups/${groupId}/volunteers?page=${page}&size=${SEARCH_GROUP_PAGE_SIZE}`);
-    container.innerHTML = `
+    await loadForSession(() => api(`/api/search-groups/${groupId}/volunteers?page=${page}&size=${SEARCH_GROUP_PAGE_SIZE}`), (members) => {
+        container.innerHTML = `
         <div class="list-stack">
             ${members.map((member) => `<article class="list-item">
                 <strong>${escapeHtml(member.userName || "Voluntario")} · #${member.userId}</strong>
@@ -589,12 +652,18 @@ async function loadGroupRoster(groupId, page = 0) {
         </div>
         ${renderGroupPagination(page, members.length === SEARCH_GROUP_PAGE_SIZE,
             `data-group-id="${groupId}" data-group-action="roster" data-roster-page`)}
-    `;
+        `;
+    });
 }
 
 // REVIEWED
 async function loadPendingRejoinRequests(groupId) {
-    const requests = await api(`/api/search-groups/${groupId}/rejoin-requests`);
+    await loadForSession(() => api(`/api/search-groups/${groupId}/rejoin-requests`), (requests) => {
+        renderPendingRejoinRequests(groupId, requests);
+    });
+}
+
+function renderPendingRejoinRequests(groupId, requests) {
     const container = el.searchGroupsList.querySelector(`[data-rejoin-request-list="${groupId}"]`);
     if (!container) return;
     const group = state.searchGroups.find((entry) => String(entry.id) === groupId);
@@ -630,12 +699,12 @@ async function refreshInbox() {
     if (!state.token || !state.me) {
         return;
     }
-    const token = state.token;
+    const isCurrentSession = captureSession();
     try {
         await Promise.all([loadRequests(), loadDogWalks()]);
-        if (state.token === token && state.me) renderInbox();
+        if (isCurrentSession() && state.me) renderInbox();
     } catch (error) {
-        console.warn(error);
+        if (isCurrentSession()) console.warn(error);
     }
 }
 
@@ -645,24 +714,33 @@ async function dismissAlert(event) {
         return;
     }
 
+    const isCurrentSession = captureSession();
     button.disabled = true;
     try {
         await api(`/api/alerts/${button.dataset.dismissAlert}`, { method: "DELETE" });
+        if (!isCurrentSession()) return;
         state.alerts = state.alerts.filter((alert) => String(alert.id) !== button.dataset.dismissAlert);
         renderAlerts();
     } catch (error) {
         button.disabled = false;
-        toast(error.message);
+        if (isCurrentSession()) toast(error.message);
     }
 }
 
 async function loadPets() {
-    state.pets = await api("/api/pets");
-    await loadPetWalkDistances();
-    renderSearchGroupPetOptions();
-    renderPetShareOptions();
-    renderTemporaryAccessPetOptions();
-    updateTemporaryAccessFormState();
+    await loadForSession(async (isCurrentSession) => {
+        const pets = await api("/api/pets");
+        if (!isCurrentSession()) return;
+        const walkDistances = await fetchPetWalkDistances(pets, isCurrentSession);
+        return { pets, walkDistances };
+    }, ({ pets, walkDistances }) => {
+        state.pets = pets;
+        state.petWalkDistancesByPetId = walkDistances;
+        renderSearchGroupPetOptions();
+        renderPetShareOptions();
+        renderTemporaryAccessPetOptions();
+        updateTemporaryAccessFormState();
+    });
 }
 
 async function createTemporaryAccess(event) {
@@ -700,8 +778,10 @@ async function loadTemporaryAccesses() {
         list.innerHTML = "";
         return;
     }
+    const isCurrentSession = captureSession();
     try {
         const accesses = await api(`/api/pets/${petId}/temporary-access`);
+        if (!isCurrentSession()) return;
         list.innerHTML = accesses.length ? accesses.map((access) => `
             <article class="list-item compact-item">
                 <strong>${escapeHtml(access.userEmail || access.userName || "Usuario")}</strong>
@@ -709,6 +789,7 @@ async function loadTemporaryAccesses() {
                 <button type="button" class="icon-button" data-revoke-temporary-access="${access.id}" ${access.active ? "" : "disabled"}>Revocar</button>
             </article>`).join("") : `<div class="empty-state compact-empty">No hay accesos temporales para esta mascota.</div>`;
     } catch (error) {
+        if (!isCurrentSession()) return;
         list.innerHTML = `<div class="empty-state compact-empty">${escapeHtml(error.message)}</div>`;
     }
 }
@@ -817,6 +898,7 @@ function updateTemporaryAccessFormState() {
 async function exportPetHistory(event) {
     const button = event.target.closest("[data-export-pet-history]");
     if (!button) return;
+    const isCurrentSession = captureSession();
     button.disabled = true;
     try {
         const format = button.dataset.exportFormat || "pdf";
@@ -828,6 +910,7 @@ async function exportPetHistory(event) {
             throw new Error(data?.message || "La descarga de reportes es exclusiva de Premium.");
         }
         const blob = await response.blob();
+        if (!isCurrentSession()) return;
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
@@ -835,43 +918,43 @@ async function exportPetHistory(event) {
         link.click();
         URL.revokeObjectURL(url);
     } catch (error) {
-        toast(error.message);
+        if (isCurrentSession()) toast(error.message);
     } finally {
         button.disabled = false;
     }
 }
 
-async function loadPetWalkDistances() {
-    const entries = await Promise.all(state.pets.map(async (pet) => {
+async function fetchPetWalkDistances(pets, isCurrentSession) {
+    const entries = await Promise.all(pets.map(async (pet) => {
         try {
             const distances = await api(`/api/pets/${pet.id}/walk-distance/week`);
             return [pet.id, distances];
         } catch (error) {
-            console.warn(error);
+            if (isCurrentSession()) console.warn(error);
             return [pet.id, []];
         }
     }));
-    state.petWalkDistancesByPetId = Object.fromEntries(entries);
+    return Object.fromEntries(entries);
 }
 
 async function loadRequests() {
-    state.requests = await api("/api/walk-requests");
+    await loadForSession(() => api("/api/walk-requests"), (requests) => { state.requests = requests; });
 }
 
 async function loadDogWalks() {
-    state.dogWalks = await api("/api/dog-walks");
+    await loadForSession(() => api("/api/dog-walks"), (walks) => { state.dogWalks = walks; });
 }
 
 async function loadMyWalkerProfile() {
-    state.myWalkerProfile = await api("/api/walkers/me");
+    await loadForSession(() => api("/api/walkers/me"), (profile) => { state.myWalkerProfile = profile; });
 }
 
 async function loadAdminWalkers() {
-    state.adminWalkers = await api("/api/admin/walkers");
+    await loadForSession(() => api("/api/admin/walkers"), (walkers) => { state.adminWalkers = walkers; });
 }
 
 async function loadAdminMetrics() {
-    state.adminMetrics = await api("/api/admin/metrics");
+    await loadForSession(() => api("/api/admin/metrics"), (metrics) => { state.adminMetrics = metrics; });
 }
 
 function renderSession() {
@@ -943,20 +1026,23 @@ function renderRequestFormForWalker(walker) {
 
 async function submitWalkRequest(event) {
     event.preventDefault();
-    const walkerProfileId = Number(event.currentTarget.dataset.walkerForm);
-    const payload = normalizeNumbers(formToObject(event.currentTarget), ["petId", "durationMinutes", "ownerBudget"]);
+    const form = event.currentTarget;
+    const walkerProfileId = Number(form.dataset.walkerForm);
+    const payload = normalizeNumbers(formToObject(form), ["petId", "durationMinutes", "ownerBudget"]);
     payload.walkerProfileId = walkerProfileId;
     if (!payload.petId) {
         delete payload.petId;
     }
-    const request = await api("/api/walk-requests", {
+    const isCurrentSession = captureSession();
+    await loadForSession(() => api("/api/walk-requests", {
         method: "POST",
         body: JSON.stringify(payload)
+    }), async (request) => {
+        form.reset();
+        toast("Solicitud enviada. Ya puedes seguir la conversación.");
+        await refreshDashboard();
+        if (isCurrentSession()) await selectRequest(request.id);
     });
-    event.currentTarget.reset();
-    toast("Solicitud enviada. Ya puedes seguir la conversación.");
-    await refreshDashboard();
-    await selectRequest(request.id);
 }
 
 async function createPet(event) {
@@ -1466,12 +1552,18 @@ async function handleAdminWalkerAction(action, walkerId) {
 }
 
 async function selectRequest(requestId) {
-    state.selectedRequest = await api(`/api/walk-requests/${requestId}`);
-    const messages = await api(`/api/walk-requests/${requestId}/messages`);
-    renderRequestDetail(messages);
-    if (state.selectedRequest.activeDogWalkId) {
-        await selectDogWalk(state.selectedRequest.activeDogWalkId);
-    }
+    await loadForSession(() => fetchRequestDetails(requestId), async ([request, messages]) => {
+        state.selectedRequest = request;
+        renderRequestDetail(messages);
+        if (request.activeDogWalkId) {
+            await selectDogWalk(request.activeDogWalkId);
+        }
+    });
+}
+
+function fetchRequestDetails(requestId) {
+    const path = `/api/walk-requests/${requestId}`;
+    return Promise.all([api(path), api(`${path}/messages`)]);
 }
 
 function renderRequestDetail(messages = []) {
@@ -1501,6 +1593,7 @@ function renderRequestDetail(messages = []) {
 
 function renderRequestActions(request) {
     const fragment = document.createDocumentFragment();
+    const isCurrentSession = captureSession();
 
     if (state.me.role === "WALKER") {
         const wrapper = document.createElement("form");
@@ -1518,13 +1611,15 @@ function renderRequestActions(request) {
         `;
         wrapper.addEventListener("submit", async (event) => {
             event.preventDefault();
+            if (!isCurrentSession()) return;
             const payload = normalizeNumbers(formToObject(event.currentTarget), ["walkerQuotedPrice"]);
-            await api(`/api/walk-requests/${request.id}/quote`, {
+            await loadForSession(() => api(`/api/walk-requests/${request.id}/quote`, {
                 method: "PUT",
                 body: JSON.stringify(payload)
+            }), async () => {
+                toast("Tarifa o estado actualizados.");
+                await refreshDashboard();
             });
-            toast("Tarifa o estado actualizados.");
-            await refreshDashboard();
         });
         fragment.appendChild(wrapper);
 
@@ -1533,10 +1628,12 @@ function renderRequestActions(request) {
             startButton.textContent = "Iniciar paseo";
             startButton.className = "icon-button";
             startButton.addEventListener("click", async () => {
-                const walk = await api(`/api/walk-requests/${request.id}/start`, { method: "POST" });
-                toast("Paseo iniciado.");
-                await refreshDashboard();
-                await selectDogWalk(walk.id);
+                if (!isCurrentSession()) return;
+                await loadForSession(() => api(`/api/walk-requests/${request.id}/start`, { method: "POST" }), async (walk) => {
+                    toast("Paseo iniciado.");
+                    await refreshDashboard();
+                    if (isCurrentSession()) await selectDogWalk(walk.id);
+                });
             });
             fragment.appendChild(startButton);
         }
@@ -1548,12 +1645,14 @@ function renderRequestActions(request) {
             button.textContent = status === "ACCEPTED" ? "Aceptar propuesta" : status === "REJECTED" ? "Rechazar" : "Cancelar";
             button.className = status === "ACCEPTED" ? "" : "icon-button";
             button.addEventListener("click", async () => {
-                await api(`/api/walk-requests/${request.id}/decision`, {
+                if (!isCurrentSession()) return;
+                await loadForSession(() => api(`/api/walk-requests/${request.id}/decision`, {
                     method: "PUT",
                     body: JSON.stringify({ status })
+                }), async () => {
+                    toast("Estado de la solicitud actualizado.");
+                    await refreshDashboard();
                 });
-                toast("Estado de la solicitud actualizado.");
-                await refreshDashboard();
             });
             fragment.appendChild(button);
         });
@@ -1578,36 +1677,49 @@ function renderMessages(messages) {
 
 async function sendMessage(event) {
     event.preventDefault();
-    if (!state.selectedRequest) {
+    const requestId = state.selectedRequest?.id;
+    if (!requestId) {
         toast("Selecciona una solicitud primero.");
         return;
     }
-    const payload = formToObject(event.currentTarget);
-    await api(`/api/walk-requests/${state.selectedRequest.id}/messages`, {
+    const form = event.currentTarget;
+    const payload = formToObject(form);
+    await loadForSession(() => api(`/api/walk-requests/${requestId}/messages`, {
         method: "POST",
         body: JSON.stringify(payload)
+    }), async () => {
+        if (state.selectedRequest?.id !== requestId) return;
+        form.reset();
+        await refreshSelectedRequestMessages();
     });
-    event.currentTarget.reset();
-    await refreshSelectedRequestMessages();
 }
 
 async function refreshSelectedRequestMessages() {
-    if (!state.selectedRequest || !state.token) {
+    const requestId = state.selectedRequest?.id;
+    if (!requestId || !state.token) {
         return;
     }
     try {
-        state.selectedRequest = await api(`/api/walk-requests/${state.selectedRequest.id}`);
-        const messages = await api(`/api/walk-requests/${state.selectedRequest.id}/messages`);
-        renderRequestDetail(messages);
+        await loadForSession(() => fetchRequestDetails(requestId), ([request, messages]) => {
+            if (state.selectedRequest?.id !== requestId) return;
+            state.selectedRequest = request;
+            renderRequestDetail(messages);
+        });
     } catch (error) {
         console.warn(error);
     }
 }
 
 async function selectDogWalk(dogWalkId) {
-    state.selectedWalk = await api(`/api/dog-walks/${dogWalkId}`);
-    const positions = await api(`/api/dog-walks/${dogWalkId}/positions`);
-    renderSelectedWalk(positions);
+    await loadForSession(() => fetchDogWalkDetails(dogWalkId), ([walk, positions]) => {
+        state.selectedWalk = walk;
+        renderSelectedWalk(positions);
+    });
+}
+
+function fetchDogWalkDetails(dogWalkId) {
+    const path = `/api/dog-walks/${dogWalkId}`;
+    return Promise.all([api(path), api(`${path}/positions`)]);
 }
 
 function renderSelectedWalk(positions) {
@@ -1640,13 +1752,16 @@ function renderSelectedWalk(positions) {
 }
 
 async function refreshSelectedWalkMap() {
-    if (!state.selectedWalk || !state.token) {
+    const dogWalkId = state.selectedWalk?.id;
+    if (!dogWalkId || !state.token) {
         return;
     }
     try {
-        state.selectedWalk = await api(`/api/dog-walks/${state.selectedWalk.id}`);
-        const positions = await api(`/api/dog-walks/${state.selectedWalk.id}/positions`);
-        renderSelectedWalk(positions);
+        await loadForSession(() => fetchDogWalkDetails(dogWalkId), ([walk, positions]) => {
+            if (state.selectedWalk?.id !== dogWalkId) return;
+            state.selectedWalk = walk;
+            renderSelectedWalk(positions);
+        });
     } catch (error) {
         console.warn(error);
     }
@@ -1690,7 +1805,8 @@ function renderDogWalkMap(positions) {
 }
 
 async function sendCurrentPosition() {
-    if (!state.selectedWalk) {
+    const dogWalkId = state.selectedWalk?.id;
+    if (!dogWalkId) {
         return;
     }
     if (!navigator.geolocation) {
@@ -1698,22 +1814,25 @@ async function sendCurrentPosition() {
         return;
     }
 
+    const isCurrentSession = captureSession();
     navigator.geolocation.getCurrentPosition(async (position) => {
+        if (!isCurrentSession() || state.selectedWalk?.id !== dogWalkId) return;
         try {
-            await api(`/api/dog-walks/${state.selectedWalk.id}/positions`, {
+            await api(`/api/dog-walks/${dogWalkId}/positions`, {
                 method: "POST",
                 body: JSON.stringify({
                     latitude: position.coords.latitude,
                     longitude: position.coords.longitude
                 })
             });
+            if (!isCurrentSession() || state.selectedWalk?.id !== dogWalkId) return;
             toast("Posición enviada.");
             await refreshSelectedWalkMap();
         } catch (error) {
-            toast(error.message);
+            if (isCurrentSession()) toast(error.message);
         }
     }, () => {
-        toast("No fue posible obtener tu posición.");
+        if (isCurrentSession()) toast("No fue posible obtener tu posición.");
     }, { enableHighAccuracy: true });
 }
 
@@ -1721,9 +1840,10 @@ async function completeSelectedWalk() {
     if (!state.selectedWalk) {
         return;
     }
-    await api(`/api/dog-walks/${state.selectedWalk.id}/complete`, { method: "POST" });
-    toast("Paseo marcado como finalizado.");
-    await refreshDashboard();
+    await loadForSession(() => api(`/api/dog-walks/${state.selectedWalk.id}/complete`, { method: "POST" }), async () => {
+        toast("Paseo marcado como finalizado.");
+        await refreshDashboard();
+    });
 }
 
 function formToObject(form) {

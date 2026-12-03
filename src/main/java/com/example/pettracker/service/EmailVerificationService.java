@@ -51,32 +51,55 @@ public class EmailVerificationService {
                 .queryParam("token", token)
                 .build()
                 .toUriString();
-        String tokenHash = hash(token);
-        VerificationRecipient recipient = transactions.execute(status -> saveToken(user.getId(), tokenHash));
+        VerificationRecipient recipient = transactions.execute(status -> prepareDelivery(user.getId()));
         if (recipient == null) {
             return false;
         }
-        return notificationService.sendEmail(
+        boolean sent = notificationService.sendEmail(
                 recipient.email(),
                 "Confirm your FiruApp email",
                 "Hi " + (recipient.name() == null ? "there" : recipient.name())
                         + ",\n\nConfirm your email by opening this link within 24 hours:\n" + link
                         + "\n\nIf you did not create this account, you can ignore this email.");
+        if (!sent) {
+            return false;
+        }
+
+        String tokenHash = hash(token);
+        return Boolean.TRUE.equals(transactions.execute(status -> publishToken(recipient, tokenHash)));
     }
 
-    private VerificationRecipient saveToken(Long userId, String tokenHash) {
+    private VerificationRecipient prepareDelivery(Long userId) {
         User user = userRepository.findByIdForUpdate(userId).orElse(null);
         if (user == null || user.isEmailVerified()) {
             return null;
         }
 
-        EmailVerificationToken verificationToken = tokenRepository.findByUserId(userId)
+        String currentTokenHash = tokenRepository.findByUserId(userId)
+                .map(EmailVerificationToken::getTokenHash)
+                .orElse(null);
+        return new VerificationRecipient(userId, user.getName(), user.getEmail(), currentTokenHash);
+    }
+
+    private boolean publishToken(VerificationRecipient recipient, String tokenHash) {
+        User user = userRepository.findByIdForUpdate(recipient.userId()).orElse(null);
+        if (user == null || user.isEmailVerified() || !recipient.email().equals(user.getEmail())) {
+            return false;
+        }
+
+        EmailVerificationToken verificationToken = tokenRepository.findByUserId(recipient.userId())
                 .orElseGet(EmailVerificationToken::new);
+        // Another successful delivery may have replaced the token while SMTP was in progress.
+        String currentTokenHash = verificationToken.getTokenHash();
+        if (currentTokenHash != null && !currentTokenHash.equals(recipient.currentTokenHash())) {
+            return false;
+        }
+
         verificationToken.setUser(user);
         verificationToken.setTokenHash(tokenHash);
         verificationToken.setExpiresAt(Instant.now().plus(24, ChronoUnit.HOURS));
         tokenRepository.save(verificationToken);
-        return new VerificationRecipient(user.getName(), user.getEmail());
+        return true;
     }
 
     public void verify(String rawToken) {
@@ -121,6 +144,6 @@ public class EmailVerificationService {
         }
     }
 
-    private record VerificationRecipient(String name, String email) {
+    private record VerificationRecipient(Long userId, String name, String email, String currentTokenHash) {
     }
 }

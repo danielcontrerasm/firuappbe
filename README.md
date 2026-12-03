@@ -135,7 +135,7 @@ flowchart LR
 
 ### Authentication and authorization
 
-1. `POST /api/auth/register` creates an unverified `USER` account with a BCrypt password hash and attempts to send a 24-hour email confirmation link. The response includes `emailSent`. If SMTP fails, the account remains created and the user can request a replacement with `POST /api/auth/resend-verification`. Resend returns the same message for any valid email address. Only the current link can confirm the account, and it can be used once.
+1. `POST /api/auth/register` creates an unverified `USER` account with a BCrypt password hash and attempts to send a 24-hour email confirmation link. The response includes `emailSent`. If SMTP fails, the account remains created and the user can request a replacement with `POST /api/auth/resend-verification`. Resend returns the same message for any valid email address. A failed resend preserves the current link and its expiration. Each current link can be used once.
 2. `GET /api/auth/verify-email?token=...` confirms the address. `POST /api/auth/login` returns a JWT for a verified account with valid credentials. Invalid credentials return HTTP 401. Valid credentials on an unverified account return HTTP 403.
 3. The browser stores the token and sends it as `Authorization: Bearer <token>`.
 4. `JwtAuthFilter` restores the authenticated principal for each protected request.
