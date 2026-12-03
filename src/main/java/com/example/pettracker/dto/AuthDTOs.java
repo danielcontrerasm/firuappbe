@@ -18,6 +18,9 @@ public class AuthDTOs {
         private String password;
     }
 
+    public record ResendVerificationRequest(String email) {
+    }
+
     @Data @AllArgsConstructor public static class TokenResponse {
         private String token;
     }
