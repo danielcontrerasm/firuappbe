@@ -20,6 +20,10 @@ public class Geofence {
     @Enumerated(EnumType.STRING)
     private Type type; // CIRCLE or POLYGON
 
+    @Builder.Default
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean enabled = true;
+
     // circle fields
     private Double centerLat;
     private Double centerLng;

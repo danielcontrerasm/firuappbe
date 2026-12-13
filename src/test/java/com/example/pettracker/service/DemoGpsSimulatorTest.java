@@ -97,6 +97,18 @@ class DemoGpsSimulatorTest {
     }
 
     @Test
+    void disabledDemoGeofenceIsPreservedAndDoesNotGenerateAnExitAlert() {
+        Pet bella = storedPets.get("DEMO-BELLA-42");
+        Geofence disabled = Geofence.builder().pet(bella).enabled(false).build();
+        when(geofences.findAllByPetIdOrderByIdAsc(bella.getId())).thenReturn(List.of(disabled));
+
+        simulator.triggerOutsideGeofenceEvent();
+
+        verify(geofences, never()).save(any());
+        verifyNoInteractions(alerts, locations);
+    }
+
+    @Test
     void outsideEventStoresOnlyADemoLocationGeofenceAndInAppAlert() {
         simulator.triggerOutsideGeofenceEvent();
 

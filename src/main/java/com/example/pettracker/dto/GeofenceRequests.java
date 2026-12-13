@@ -5,6 +5,8 @@ import lombok.*;
 import java.util.List;
 
 public class GeofenceRequests {
+    public record EnabledRequest(Boolean enabled) {}
+
     @Data public static class CircleRequest {
         private Double centerLat;
         private Double centerLng;

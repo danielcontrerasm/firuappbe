@@ -21,7 +21,7 @@ public class DogWalk {
     private Long id;
 
     @OneToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "walk_request_id", nullable = false, unique = true)
+    @JoinColumn(name = "walk_request_id", unique = true)
     private WalkRequest walkRequest;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -29,8 +29,13 @@ public class DogWalk {
     private User owner;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "walker_profile_id", nullable = false)
+    @JoinColumn(name = "walker_profile_id")
     private DogWalkerProfile walkerProfile;
+
+    // Set for walks started directly by an owner or temporary caregiver.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "started_by_id")
+    private User startedBy;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "pet_id")

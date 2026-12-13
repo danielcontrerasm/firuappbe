@@ -266,12 +266,19 @@ public class WalkerMarketplaceService {
             }
         }
 
+        Integer durationMinutes = request.getDurationMinutes();
+        if (durationMinutes != null && durationMinutes <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La duración debe ser mayor que cero");
+        }
+        if (pet != null && durationMinutes == null) {
+            durationMinutes = WalkRequest.DEFAULT_DURATION_MINUTES;
+        }
         WalkRequest walkRequest = walkRequestRepository.save(WalkRequest.builder()
                 .owner(owner)
                 .walkerProfile(walkerProfile)
                 .pet(pet)
                 .requestedStart(request.getRequestedStart())
-                .durationMinutes(request.getDurationMinutes())
+                .durationMinutes(durationMinutes)
                 .ownerBudget(request.getOwnerBudget())
                 .serviceAddress(request.getServiceAddress())
                 .notes(request.getNotes())
@@ -329,35 +336,70 @@ public class WalkerMarketplaceService {
 
     public WalkRequestResponse quoteWalkRequest(Authentication authentication, Long walkRequestId, WalkQuoteRequest request) {
         User current = currentUserService.require(authentication);
-        WalkRequest walkRequest = findWalkRequest(walkRequestId);
+        WalkRequest walkRequest = lockWalkRequest(walkRequestId);
         assertWalkerOwnsRequest(current, walkRequest);
 
+        WalkRequest.Status status = request.getStatus() == null ? WalkRequest.Status.NEGOTIATING : request.getStatus();
+        if (status != WalkRequest.Status.NEGOTIATING && status != WalkRequest.Status.REJECTED) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El paseador puede cotizar o rechazar la solicitud");
+        }
+        if (status == WalkRequest.Status.REJECTED && walkRequest.getStatus() == status) {
+            return toWalkRequestResponse(walkRequest);
+        }
+        if (!isAwaitingDecision(walkRequest)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La solicitud ya no admite cotizaciones");
+        }
         walkRequest.setWalkerQuotedPrice(request.getWalkerQuotedPrice());
-        walkRequest.setStatus(request.getStatus() == null ? WalkRequest.Status.NEGOTIATING : request.getStatus());
+        walkRequest.setStatus(status);
         walkRequest.setUpdatedAt(Instant.now());
         return toWalkRequestResponse(walkRequestRepository.save(walkRequest));
     }
 
     public WalkRequestResponse decideWalkRequest(Authentication authentication, Long walkRequestId, WalkDecisionRequest request) {
         User current = currentUserService.require(authentication);
-        WalkRequest walkRequest = findWalkRequest(walkRequestId);
+        WalkRequest walkRequest = lockWalkRequest(walkRequestId);
         assertOwnerOwnsRequest(current, walkRequest);
 
         WalkRequest.Status status = request.getStatus();
-        if (status == null || (status != WalkRequest.Status.ACCEPTED
-                && status != WalkRequest.Status.REJECTED
-                && status != WalkRequest.Status.CANCELLED)) {
-            throw new RuntimeException("Invalid owner decision");
+        if (status != WalkRequest.Status.ACCEPTED && status != WalkRequest.Status.REJECTED
+                && status != WalkRequest.Status.CANCELLED) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Decisión de paseo inválida");
+        }
+        if (status == WalkRequest.Status.ACCEPTED && !current.getId().equals(walkRequest.getOwner().getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo el dueño puede confirmar el paseo");
+        }
+        WalkRequest.Status previous = walkRequest.getStatus();
+        if (previous == status && (status != WalkRequest.Status.ACCEPTED || walkRequest.getOwnerConfirmedAt() != null)) {
+            return toWalkRequestResponse(walkRequest);
+        }
+        if (!isAwaitingDecision(walkRequest) && previous != WalkRequest.Status.ACCEPTED
+                && !(previous == WalkRequest.Status.IN_PROGRESS && status == WalkRequest.Status.CANCELLED)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La solicitud ya no admite esta decisión");
+        }
+
+        Instant now = Instant.now();
+        if (status == WalkRequest.Status.ACCEPTED) {
+            if (dogWalkRepository.findByWalkRequestId(walkRequestId).isPresent()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "El paseo ya se inició");
+            }
+            walkRequest.setOwnerConfirmedAt(now);
+        } else {
+            dogWalkRepository.findByWalkRequestId(walkRequestId)
+                    .filter(walk -> walk.getStatus() == DogWalk.Status.IN_PROGRESS)
+                    .ifPresent(walk -> {
+                        walk.setStatus(DogWalk.Status.CANCELLED);
+                        walk.setCompletedAt(now);
+                    });
         }
 
         walkRequest.setStatus(status);
-        walkRequest.setUpdatedAt(Instant.now());
+        walkRequest.setUpdatedAt(now);
         return toWalkRequestResponse(walkRequestRepository.save(walkRequest));
     }
 
     public WalkMessageResponse addMessage(Authentication authentication, Long walkRequestId, WalkMessageRequest request) {
         User current = currentUserService.require(authentication);
-        WalkRequest walkRequest = findWalkRequest(walkRequestId);
+        WalkRequest walkRequest = lockWalkRequest(walkRequestId);
         assertRequestAccess(current, walkRequest);
 
         if (request.getBody() == null || request.getBody().isBlank()) {
@@ -396,15 +438,27 @@ public class WalkerMarketplaceService {
 
     public DogWalkResponse startWalk(Authentication authentication, Long walkRequestId) {
         User current = currentUserService.require(authentication);
-        WalkRequest walkRequest = findWalkRequest(walkRequestId);
+        WalkRequest walkRequest = lockWalkRequest(walkRequestId);
         assertWalkerOwnsRequest(current, walkRequest);
-        if (walkRequest.getStatus() != WalkRequest.Status.ACCEPTED
-                && walkRequest.getStatus() != WalkRequest.Status.NEGOTIATING) {
-            throw new RuntimeException("Walk request must be accepted or negotiating before starting");
-        }
 
         Optional<DogWalk> existing = dogWalkRepository.findByWalkRequestId(walkRequestId);
-        DogWalk dogWalk = existing.orElseGet(() -> DogWalk.builder()
+        if (existing.isPresent() && walkRequest.getStatus() == WalkRequest.Status.IN_PROGRESS
+                && existing.get().getStatus() == DogWalk.Status.IN_PROGRESS) {
+            return toDogWalkResponse(existing.get());
+        }
+        if (walkRequest.getStatus() != WalkRequest.Status.ACCEPTED || existing.isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Solo se puede iniciar un paseo aceptado y sin iniciar");
+        }
+        if (walkRequest.getPet() != null) {
+            Long petId = walkRequest.getPet().getId();
+            petRepository.findForWalkUpdate(petId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Mascota no encontrada"));
+            if (dogWalkRepository.findFirstByPetIdAndStatusOrderByIdDesc(petId, DogWalk.Status.IN_PROGRESS).isPresent()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "La mascota ya tiene un paseo en curso");
+            }
+        }
+        Instant now = Instant.now();
+        DogWalk dogWalk = DogWalk.builder()
                 .walkRequest(walkRequest)
                 .owner(walkRequest.getOwner())
                 .walkerProfile(walkRequest.getWalkerProfile())
@@ -412,24 +466,20 @@ public class WalkerMarketplaceService {
                 .agreedPrice(walkRequest.getWalkerQuotedPrice() != null
                         ? walkRequest.getWalkerQuotedPrice()
                         : walkRequest.getOwnerBudget())
-                .startedAt(Instant.now())
+                .startedAt(now)
                 .status(DogWalk.Status.IN_PROGRESS)
-                .build());
-
-        if (dogWalk.getStartedAt() == null) {
-            dogWalk.setStartedAt(Instant.now());
-        }
-        dogWalk.setStatus(DogWalk.Status.IN_PROGRESS);
+                .build();
         DogWalk saved = dogWalkRepository.save(dogWalk);
 
         walkRequest.setStatus(WalkRequest.Status.IN_PROGRESS);
-        walkRequest.setUpdatedAt(Instant.now());
+        walkRequest.setUpdatedAt(now);
         walkRequestRepository.save(walkRequest);
         return toDogWalkResponse(saved);
     }
 
     public DogWalkResponse completeWalk(Authentication authentication, Long dogWalkId) {
         User current = currentUserService.require(authentication);
+        WalkRequest walkRequest = lockRequestForDogWalk(dogWalkId);
         DogWalk dogWalk = findDogWalk(dogWalkId);
         assertDogWalkAccess(current, dogWalk);
 
@@ -438,13 +488,19 @@ public class WalkerMarketplaceService {
             throw new RuntimeException("Only the assigned walker can complete the walk");
         }
 
+        if (dogWalk.getStatus() == DogWalk.Status.COMPLETED && walkRequest.getStatus() == WalkRequest.Status.COMPLETED) {
+            return toDogWalkResponse(dogWalk);
+        }
+        if (dogWalk.getStatus() != DogWalk.Status.IN_PROGRESS || walkRequest.getStatus() != WalkRequest.Status.IN_PROGRESS) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El paseo no está en curso");
+        }
+        Instant now = Instant.now();
         dogWalk.setStatus(DogWalk.Status.COMPLETED);
-        dogWalk.setCompletedAt(Instant.now());
+        dogWalk.setCompletedAt(now);
         DogWalk saved = dogWalkRepository.save(dogWalk);
 
-        WalkRequest walkRequest = dogWalk.getWalkRequest();
         walkRequest.setStatus(WalkRequest.Status.COMPLETED);
-        walkRequest.setUpdatedAt(Instant.now());
+        walkRequest.setUpdatedAt(now);
         walkRequestRepository.save(walkRequest);
 
         return toDogWalkResponse(saved);
@@ -452,6 +508,7 @@ public class WalkerMarketplaceService {
 
     public WalkPositionResponse addWalkPosition(Authentication authentication, Long dogWalkId, WalkPositionRequest request) {
         User current = currentUserService.require(authentication);
+        WalkRequest walkRequest = lockRequestForDogWalk(dogWalkId);
         DogWalk dogWalk = findDogWalk(dogWalkId);
         assertDogWalkAccess(current, dogWalk);
 
@@ -459,8 +516,8 @@ public class WalkerMarketplaceService {
                 && current.getRole() != User.Role.ADMIN) {
             throw new RuntimeException("Only the assigned walker can send location updates");
         }
-        if (dogWalk.getStatus() != DogWalk.Status.IN_PROGRESS) {
-            throw new RuntimeException("Walk is not in progress");
+        if (dogWalk.getStatus() != DogWalk.Status.IN_PROGRESS || walkRequest.getStatus() != WalkRequest.Status.IN_PROGRESS) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El paseo no está en curso");
         }
 
         DogWalkPosition position = dogWalkPositionRepository.save(DogWalkPosition.builder()
@@ -494,7 +551,7 @@ public class WalkerMarketplaceService {
                     pageRequest(page, size, MAX_PAGE_SIZE)
             );
         } else if (current.getRole() == User.Role.WALKER) {
-            dogWalks = dogWalkRepository.findByWalkerProfileUserIdOrderByStartedAtDesc(
+            dogWalks = dogWalkRepository.findForWalkerOrDirectOwner(
                     current.getId(),
                     pageRequest(page, size, MAX_PAGE_SIZE)
             );
@@ -562,6 +619,20 @@ public class WalkerMarketplaceService {
                 .orElseThrow(() -> new RuntimeException("Walk request not found"));
     }
 
+    private WalkRequest lockWalkRequest(Long walkRequestId) {
+        return walkRequestRepository.findForUpdateById(walkRequestId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Solicitud de paseo no encontrada"));
+    }
+
+    private WalkRequest lockRequestForDogWalk(Long dogWalkId) {
+        return walkRequestRepository.findForUpdateByDogWalkId(dogWalkId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Paseo no encontrado"));
+    }
+
+    private boolean isAwaitingDecision(WalkRequest request) {
+        return request.getStatus() == WalkRequest.Status.PENDING || request.getStatus() == WalkRequest.Status.NEGOTIATING;
+    }
+
     private DogWalk findDogWalk(Long dogWalkId) {
         return dogWalkRepository.findById(dogWalkId)
                 .orElseThrow(() -> new RuntimeException("Dog walk not found"));
@@ -606,7 +677,7 @@ public class WalkerMarketplaceService {
         if (walkRequest.getWalkerProfile() == null
                 || walkRequest.getWalkerProfile().getUser() == null
                 || !current.getId().equals(walkRequest.getWalkerProfile().getUser().getId())) {
-            throw new RuntimeException("Current user is not the assigned walker");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo el paseador asignado puede gestionar el paseo");
         }
     }
 
@@ -615,7 +686,7 @@ public class WalkerMarketplaceService {
             return;
         }
         if (walkRequest.getOwner() == null || !current.getId().equals(walkRequest.getOwner().getId())) {
-            throw new RuntimeException("Current user is not the owner of this request");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo el dueño puede decidir sobre esta solicitud");
         }
     }
 
@@ -679,7 +750,7 @@ public class WalkerMarketplaceService {
                 walkRequest.getPet() == null ? null : walkRequest.getPet().getId(),
                 walkRequest.getPet() == null ? null : walkRequest.getPet().getName(),
                 walkRequest.getRequestedStart(),
-                walkRequest.getDurationMinutes(),
+                walkRequest.effectiveDurationMinutes(),
                 walkRequest.getOwnerBudget(),
                 walkRequest.getWalkerQuotedPrice(),
                 walkRequest.getServiceAddress(),
@@ -687,7 +758,8 @@ public class WalkerMarketplaceService {
                 walkRequest.getStatus(),
                 walkRequest.getCreatedAt(),
                 walkRequest.getUpdatedAt(),
-                activeDogWalkId
+                activeDogWalkId,
+                walkRequest.getOwnerConfirmedAt()
         );
     }
 
@@ -734,9 +806,9 @@ public class WalkerMarketplaceService {
     private DogWalkResponse toDogWalkResponse(DogWalk dogWalk, Map<Long, DogWalkPosition> latestPositionsByWalkId) {
         return new DogWalkResponse(
                 dogWalk.getId(),
-                dogWalk.getWalkRequest().getId(),
-                dogWalk.getWalkerProfile().getId(),
-                dogWalk.getWalkerProfile().getUser().getName(),
+                dogWalk.getWalkRequest() == null ? null : dogWalk.getWalkRequest().getId(),
+                dogWalk.getWalkerProfile() == null ? null : dogWalk.getWalkerProfile().getId(),
+                dogWalk.getStartedBy() != null ? dogWalk.getStartedBy().getName() : dogWalk.getWalkerProfile().getUser().getName(),
                 dogWalk.getOwner().getId(),
                 dogWalk.getOwner().getName(),
                 dogWalk.getPet() == null ? null : dogWalk.getPet().getId(),

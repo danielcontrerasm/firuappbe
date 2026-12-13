@@ -162,6 +162,7 @@ Fuente: [WalkerMarketplaceController.java](../src/main/java/com/example/pettrack
 | POST | `/api/walk-requests` | [RF-SOL-001](catalogo-requisitos.md#solicitudes-y-negociación-de-paseos) | JWT |
 | GET | `/api/walk-requests` | [RF-SOL-002](catalogo-requisitos.md#solicitudes-y-negociación-de-paseos) | JWT |
 | GET | `/api/walk-requests/{id}` | [RF-SOL-003](catalogo-requisitos.md#solicitudes-y-negociación-de-paseos) | JWT |
+| GET | `/api/walk-requests/{id}/pet` | [RF-PSE-007](catalogo-requisitos.md#ejecución-de-paseos) | JWT del paseador asignado |
 | PUT | `/api/walk-requests/{id}/quote` | [RF-SOL-004](catalogo-requisitos.md#solicitudes-y-negociación-de-paseos) | JWT |
 | PUT | `/api/walk-requests/{id}/decision` | [RF-SOL-005](catalogo-requisitos.md#solicitudes-y-negociación-de-paseos) | JWT |
 | GET | `/api/walk-requests/{id}/messages` | [RF-SOL-006](catalogo-requisitos.md#solicitudes-y-negociación-de-paseos) | JWT |

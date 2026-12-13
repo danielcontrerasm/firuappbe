@@ -1,6 +1,10 @@
 const SEARCH_GROUP_PAGE_SIZE = 50;
 let searchGroupLoadVersion = 0;
 const groupChatLoads = new Map();
+let requestLoadVersion = 0;
+let walkPetLoadVersion = 0;
+let walkPetExpiryTimer;
+let expiredWalkRequestId = null;
 
 const state = {
     token: localStorage.getItem("pettrackerToken") || "",
@@ -52,6 +56,9 @@ const el = {
     petsList: document.getElementById("petsList"),
     requestDetail: document.getElementById("requestDetail"),
     requestActions: document.getElementById("requestActions"),
+    walkPetPanel: document.getElementById("walkPetPanel"),
+    walkPetDetail: document.getElementById("walkPetDetail"),
+    loadWalkPetBtn: document.getElementById("loadWalkPetBtn"),
     messagesList: document.getElementById("messagesList"),
     conversationTitle: document.getElementById("conversationTitle"),
     mapTitle: document.getElementById("mapTitle"),
@@ -99,6 +106,7 @@ document.getElementById("refreshSearchGroupsBtn").addEventListener("click", refr
 document.getElementById("refreshMapBtn").addEventListener("click", refreshSelectedWalkMap);
 document.getElementById("sendMyPositionBtn").addEventListener("click", sendCurrentPosition);
 document.getElementById("completeWalkBtn").addEventListener("click", completeSelectedWalk);
+el.loadWalkPetBtn.addEventListener("click", loadWalkPet);
 document.getElementById("alertsList").addEventListener("click", dismissAlert);
 document.getElementById("searchGroupsPanel").addEventListener("click", handleSearchGroupClick);
 document.getElementById("searchGroupsList").addEventListener("submit", handleSearchGroupForm);
@@ -150,17 +158,25 @@ async function api(path, options = {}) {
     const text = await response.text();
     const data = text ? JSON.parse(text) : null;
     if (!response.ok) {
-        throw new Error(data?.message || data?.error || text || "Request failed");
+        const error = new Error(data?.message || data?.error || text || "Request failed");
+        error.status = response.status;
+        throw error;
     }
     return data;
 }
 
 function setToken(token) {
+    if (state.token !== token) {
+        requestLoadVersion++;
+        state.selectedRequest = null;
+        renderRequestDetail();
+    }
     state.token = token;
     localStorage.setItem("pettrackerToken", token);
 }
 
 function logout() {
+    requestLoadVersion++;
     state.token = "";
     groupChatLoads.clear();
     state.me = null;
@@ -206,13 +222,14 @@ async function resendVerificationEmail(event) {
 
 async function login(event) {
     event.preventDefault();
-    const payload = formToObject(event.currentTarget);
+    const form = event.currentTarget;
+    const payload = formToObject(form);
     const response = await api("/api/auth/login", {
         method: "POST",
         body: JSON.stringify(payload)
     });
     setToken(response.token);
-    event.currentTarget.reset();
+    form.reset();
     toast("Sesión iniciada.");
     await loadSession();
 }
@@ -885,7 +902,7 @@ function renderRequestFormForWalker(walker) {
         <form class="stack-form compact" data-walker-form="${walker.id}">
             <select name="petId">${petOptions}</select>
             <input name="requestedStart" type="datetime-local">
-            <input name="durationMinutes" type="number" min="15" step="15" placeholder="Duración en minutos">
+            <label>Duración en minutos <input name="durationMinutes" type="number" min="15" step="15" value="60"></label>
             <input name="ownerBudget" type="number" min="0" step="0.01" placeholder="Presupuesto propuesto">
             <input name="serviceAddress" placeholder="Dirección o punto de encuentro">
             <textarea name="notes" rows="3" placeholder="Mensaje inicial para convenir detalles"></textarea>
@@ -896,8 +913,9 @@ function renderRequestFormForWalker(walker) {
 
 async function submitWalkRequest(event) {
     event.preventDefault();
-    const walkerProfileId = Number(event.currentTarget.dataset.walkerForm);
-    const payload = normalizeNumbers(formToObject(event.currentTarget), ["petId", "durationMinutes", "ownerBudget"]);
+    const form = event.currentTarget;
+    const walkerProfileId = Number(form.dataset.walkerForm);
+    const payload = normalizeNumbers(formToObject(form), ["petId", "durationMinutes", "ownerBudget"]);
     payload.walkerProfileId = walkerProfileId;
     if (!payload.petId) {
         delete payload.petId;
@@ -906,7 +924,7 @@ async function submitWalkRequest(event) {
         method: "POST",
         body: JSON.stringify(payload)
     });
-    event.currentTarget.reset();
+    form.reset();
     toast("Solicitud enviada. Ya puedes seguir la conversación.");
     await refreshDashboard();
     await selectRequest(request.id);
@@ -1255,7 +1273,7 @@ function renderRequestList(container, requests, emptyText) {
             </header>
             <div class="meta-line">
                 <span>${formatDateTime(request.requestedStart)}</span>
-                <span>${request.durationMinutes ? request.durationMinutes + " min" : "Duración por definir"}</span>
+                <span>${formatWalkDuration(request)}</span>
                 <span>Dueño $${formatMoney(request.ownerBudget)}</span>
                 <span>Paseador $${formatMoney(request.walkerQuotedPrice)}</span>
             </div>
@@ -1418,29 +1436,47 @@ async function handleAdminWalkerAction(action, walkerId) {
     await refreshDashboard();
 }
 
-async function selectRequest(requestId) {
-    state.selectedRequest = await api(`/api/walk-requests/${requestId}`);
-    const messages = await api(`/api/walk-requests/${requestId}/messages`);
+async function selectRequest(requestId, openMap = true) {
+    const version = ++requestLoadVersion;
+    const token = state.token;
+    if (state.selectedRequest?.id !== requestId) {
+        state.selectedRequest = null;
+        renderRequestDetail();
+    }
+    const [request, messages] = await Promise.all([
+        api(`/api/walk-requests/${requestId}`),
+        api(`/api/walk-requests/${requestId}/messages`)
+    ]);
+    if (version !== requestLoadVersion || token !== state.token) return;
+    state.selectedRequest = request;
     renderRequestDetail(messages);
-    if (state.selectedRequest.activeDogWalkId) {
-        await selectDogWalk(state.selectedRequest.activeDogWalkId);
+    if (openMap && request.activeDogWalkId) {
+        await selectDogWalk(request.activeDogWalkId);
     }
 }
 
 function renderRequestDetail(messages = []) {
     if (!state.selectedRequest) {
+        clearWalkPet();
         el.conversationPanel.hidden = true;
         return;
     }
 
     const request = state.selectedRequest;
+    if (request.petId && request.ownerConfirmedAt && state.me.role === "WALKER"
+            && state.me.walkerProfileId === request.walkerProfileId && request.status === "IN_PROGRESS"
+            && request.id !== expiredWalkRequestId) {
+        el.walkPetPanel.hidden = false;
+    } else {
+        clearWalkPet();
+    }
     el.conversationPanel.hidden = false;
     el.conversationTitle.textContent = `Solicitud #${request.id} · ${request.petName || "Sin mascota"}`;
     el.requestDetail.innerHTML = `
         <strong>Paseador:</strong> ${escapeHtml(request.walkerName)}<br>
         <strong>Dueño:</strong> ${escapeHtml(request.ownerName)}<br>
         <strong>Fecha solicitada:</strong> ${formatDateTime(request.requestedStart)}<br>
-        <strong>Duración:</strong> ${request.durationMinutes ? request.durationMinutes + " min" : "Por definir"}<br>
+        <strong>Duración:</strong> ${formatWalkDuration(request)}<br>
         <strong>Dirección:</strong> ${escapeHtml(request.serviceAddress || "Por definir")}<br>
         <strong>Presupuesto dueño:</strong> $${formatMoney(request.ownerBudget)}<br>
         <strong>Tarifa paseador:</strong> $${formatMoney(request.walkerQuotedPrice)}<br>
@@ -1454,8 +1490,9 @@ function renderRequestDetail(messages = []) {
 
 function renderRequestActions(request) {
     const fragment = document.createDocumentFragment();
-
-    if (state.me.role === "WALKER") {
+    const negotiating = ["PENDING", "NEGOTIATING"].includes(request.status);
+    const assignedWalker = state.me.role === "WALKER" && state.me.walkerProfileId === request.walkerProfileId;
+    if (assignedWalker && negotiating) {
         const wrapper = document.createElement("form");
         wrapper.className = "inline-grid";
         wrapper.innerHTML = `
@@ -1464,7 +1501,6 @@ function renderRequestActions(request) {
             </label>
             <select name="status">
                 <option value="NEGOTIATING" ${request.status === "NEGOTIATING" ? "selected" : ""}>En negociación</option>
-                <option value="ACCEPTED" ${request.status === "ACCEPTED" ? "selected" : ""}>Aceptar condiciones</option>
                 <option value="REJECTED" ${request.status === "REJECTED" ? "selected" : ""}>Rechazar</option>
             </select>
             <button type="submit">Guardar respuesta</button>
@@ -1480,25 +1516,40 @@ function renderRequestActions(request) {
             await refreshDashboard();
         });
         fragment.appendChild(wrapper);
-
-        if (request.status === "ACCEPTED" || request.status === "NEGOTIATING") {
-            const startButton = document.createElement("button");
-            startButton.textContent = "Iniciar paseo";
-            startButton.className = "icon-button";
-            startButton.addEventListener("click", async () => {
-                const walk = await api(`/api/walk-requests/${request.id}/start`, { method: "POST" });
-                toast("Paseo iniciado.");
-                await refreshDashboard();
-                await selectDogWalk(walk.id);
-            });
-            fragment.appendChild(startButton);
-        }
     }
 
-    if (state.me.role !== "WALKER") {
-        ["ACCEPTED", "REJECTED", "CANCELLED"].forEach((status) => {
+    if (assignedWalker && request.status === "ACCEPTED") {
+        const startButton = document.createElement("button");
+        startButton.textContent = "Iniciar paseo";
+        startButton.className = "icon-button";
+        startButton.addEventListener("click", async () => {
+            const walk = await api(`/api/walk-requests/${request.id}/start`, { method: "POST" });
+            toast("Paseo iniciado.");
+            await refreshDashboard();
+            await selectDogWalk(walk.id);
+        });
+        fragment.appendChild(startButton);
+    }
+
+    if (state.me.id === request.ownerId || state.me.role === "ADMIN") {
+        const statuses = [];
+        if (state.me.id === request.ownerId && (negotiating || (request.status === "ACCEPTED" && !request.ownerConfirmedAt))) {
+            statuses.push("ACCEPTED");
+            if (request.petId) {
+                const notice = document.createElement("p");
+                const duration = request.durationMinutes ?? 60;
+                const window = request.requestedStart
+                    ? `dentro de los ${duration} min reservados`
+                    : `hasta ${duration} min desde el inicio`;
+                notice.textContent = `Al confirmar, autorizas al paseador a consultar la ficha y la ubicación del collar una vez iniciado el paseo, ${window}. El acceso termina antes si el paseo se cancela o finaliza.`;
+                fragment.appendChild(notice);
+            }
+        }
+        if (negotiating) statuses.push("REJECTED");
+        if (negotiating || ["ACCEPTED", "IN_PROGRESS"].includes(request.status)) statuses.push("CANCELLED");
+        statuses.forEach((status) => {
             const button = document.createElement("button");
-            button.textContent = status === "ACCEPTED" ? "Aceptar propuesta" : status === "REJECTED" ? "Rechazar" : "Cancelar";
+            button.textContent = status === "ACCEPTED" ? "Confirmar paseo" : status === "REJECTED" ? "Rechazar" : "Cancelar";
             button.className = status === "ACCEPTED" ? "" : "icon-button";
             button.addEventListener("click", async () => {
                 await api(`/api/walk-requests/${request.id}/decision`, {
@@ -1513,6 +1564,64 @@ function renderRequestActions(request) {
     }
 
     el.requestActions.appendChild(fragment);
+}
+
+function clearWalkPet() {
+    walkPetLoadVersion++;
+    clearTimeout(walkPetExpiryTimer);
+    el.walkPetPanel.hidden = true;
+    el.walkPetDetail.textContent = "";
+    el.loadWalkPetBtn.disabled = false;
+    el.loadWalkPetBtn.textContent = "Ver ficha del perro";
+}
+
+async function loadWalkPet() {
+    if (el.walkPetPanel.hidden || !state.selectedRequest) return;
+    const version = ++walkPetLoadVersion;
+    const token = state.token;
+    const requestId = state.selectedRequest.id;
+    el.loadWalkPetBtn.disabled = true;
+    try {
+        const pet = await api(`/api/walk-requests/${requestId}/pet`);
+        if (version !== walkPetLoadVersion || token !== state.token) return;
+        const expires = Date.parse(pet.expiresAt);
+        if (!(expires > Date.now())) {
+            expiredWalkRequestId = requestId;
+            clearWalkPet();
+            return;
+        }
+        const details = [
+            pet.race,
+            pet.age == null ? null : `${pet.age} años`,
+            pet.weight == null ? null : `${pet.weight} kg`
+        ].filter(Boolean).join(" · ");
+        const location = pet.lastLocation;
+        const position = location
+            ? `${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)} · ${formatDateTime(location.timestamp)}`
+            : "El collar aún no ha enviado una posición durante el paseo.";
+        el.walkPetDetail.innerHTML = `<h4>${escapeHtml(pet.name)}</h4>
+            ${details ? `<p>${escapeHtml(details)}</p>` : ""}<p>Última ubicación del collar: ${escapeHtml(position)}</p>
+            <small>Acceso hasta ${escapeHtml(formatInstant(pet.expiresAt))}</small>`;
+        el.loadWalkPetBtn.textContent = "Actualizar ficha";
+        clearTimeout(walkPetExpiryTimer);
+        function expire() {
+            const remaining = expires - Date.now();
+            if (remaining <= 0) {
+                expiredWalkRequestId = requestId;
+                clearWalkPet();
+            } else {
+                walkPetExpiryTimer = setTimeout(expire, Math.min(remaining, 2147483647));
+            }
+        }
+        expire();
+    } catch (error) {
+        if (version !== walkPetLoadVersion || token !== state.token) return;
+        el.walkPetDetail.textContent = error.status === 403
+            ? "La ficha solo está disponible durante el horario del paseo confirmado."
+            : "No se pudo cargar la ficha. Vuelve a intentarlo.";
+    } finally {
+        if (version === walkPetLoadVersion) el.loadWalkPetBtn.disabled = false;
+    }
 }
 
 function renderMessages(messages) {
@@ -1549,9 +1658,7 @@ async function refreshSelectedRequestMessages() {
         return;
     }
     try {
-        state.selectedRequest = await api(`/api/walk-requests/${state.selectedRequest.id}`);
-        const messages = await api(`/api/walk-requests/${state.selectedRequest.id}/messages`);
-        renderRequestDetail(messages);
+        await selectRequest(state.selectedRequest.id, false);
     } catch (error) {
         console.warn(error);
     }
@@ -1674,7 +1781,11 @@ async function completeSelectedWalk() {
     if (!state.selectedWalk) {
         return;
     }
-    await api(`/api/dog-walks/${state.selectedWalk.id}/complete`, { method: "POST" });
+    const walk = await api(`/api/dog-walks/${state.selectedWalk.id}/complete`, { method: "POST" });
+    if (state.selectedRequest?.id === walk.walkRequestId) {
+        expiredWalkRequestId = walk.walkRequestId;
+        clearWalkPet();
+    }
     toast("Paseo marcado como finalizado.");
     await refreshDashboard();
 }
@@ -1692,6 +1803,11 @@ function normalizeNumbers(payload, numberFields) {
         payload[field] = Number(payload[field]);
     });
     return payload;
+}
+
+function formatWalkDuration(request) {
+    if (request.durationMinutes) return `${request.durationMinutes} min`;
+    return request.petId ? "60 min" : "Duración por definir";
 }
 
 function formatRequestStatus(status) {

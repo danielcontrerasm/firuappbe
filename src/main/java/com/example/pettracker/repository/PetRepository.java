@@ -1,16 +1,22 @@
 package com.example.pettracker.repository;
 
 import com.example.pettracker.entity.Pet;
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface PetRepository extends JpaRepository<Pet, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Pet p where p.id = :id")
+    Optional<Pet> findForWalkUpdate(@Param("id") Long id);
 
     @Query("SELECT p.id AS id, p.name AS name, p.terminalId AS terminalId FROM Pet p WHERE p.terminalId IS NOT NULL AND p.terminalId <> ''")
     List<TerminalPetLookup> findAllTerminalLookups();

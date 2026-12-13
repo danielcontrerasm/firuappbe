@@ -18,6 +18,9 @@ public interface LocationRepository extends JpaRepository<Location, Long> {
     @EntityGraph(attributePaths = "pet")
     Optional<Location> findTopByPetIdOrderByTimestampDesc(Long petId);
 
+    Optional<Location> findFirstByPetIdAndTrackerRecordedTrueAndTimestampBetweenOrderByTimestampDescIdDesc(
+            Long petId, LocalDateTime from, LocalDateTime to);
+
     // REVIEWED
     @Query("SELECT MAX(l.timestamp) FROM Location l WHERE l.pet.id = :petId AND l.trackerRecorded = true")
     Optional<LocalDateTime> findLatestTrackerTimestamp(@Param("petId") Long petId);
@@ -62,6 +65,21 @@ public interface LocationRepository extends JpaRepository<Location, Long> {
             @Param("to") LocalDateTime to
     );
 
+
+    interface WalkFix {
+        double getLatitude();
+        double getLongitude();
+        LocalDateTime getTimestamp();
+    }
+
+    @Query("""
+            select l.latitude as latitude, l.longitude as longitude, l.timestamp as timestamp
+            from Location l
+            where l.pet.id = :petId and l.trackerRecorded = true and l.timestamp between :from and :to
+            order by l.timestamp, l.id
+            """)
+    List<WalkFix> findWalkFixes(@Param("petId") Long petId, @Param("from") LocalDateTime from,
+                                @Param("to") LocalDateTime to);
 
     @Override
     @EntityGraph(attributePaths = "pet")

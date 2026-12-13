@@ -237,6 +237,8 @@ sequenceDiagram
 
 The request includes the pet, requested start time, duration, service address, notes, owner budget, and walker quote. Owners and walkers can chat inside a request. Walk positions are rendered as a Leaflet polyline, and the walker can submit browser geolocation while the walk is `IN_PROGRESS`.
 
+Confirming a booking with a pet authorizes the assigned walker to open its profile from the request detail while the walk is in progress. The profile includes the latest collar position recorded during the authorized window. Access ends on cancellation, completion, or expiry of the booked duration (60 minutes by default). A scheduled walk must also be within the reserved time slot. Older bookings need an explicit owner confirmation before the walk starts to enable this access.
+
 ### Notifications
 
 Account, pet, and search group events use the [notification channels and integrations](#notifications-and-external-integrations).
@@ -428,6 +430,7 @@ While a group is active, only active volunteers, the pet/group owner, and admini
 | `POST` | `/api/walk-requests` | Owner creates a walk request |
 | `GET` | `/api/walk-requests` | List requests visible to owner/walker |
 | `GET` | `/api/walk-requests/{id}` | Read a request |
+| `GET` | `/api/walk-requests/{id}/pet` | Assigned walker reads the pet profile and latest in-walk collar fix during a confirmed walk |
 | `PUT` | `/api/walk-requests/{id}/quote` | Walker proposes price/status |
 | `PUT` | `/api/walk-requests/{id}/decision` | Owner accepts, rejects, or cancels |
 | `GET` | `/api/walk-requests/{id}/messages` | Request chat history |
@@ -626,8 +629,9 @@ Spring values can be supplied through environment variables. The most important 
 | `SPRING_MAIL_PORT` | `587` | SMTP port |
 | `SPRING_MAIL_USERNAME` | empty | SMTP username |
 | `SPRING_MAIL_PASSWORD` | empty | SMTP password |
-| `NOTIFICATIONS_EMAIL_FROM` | empty | Optional email sender address |
-| `APP_VERIFICATION_BASE_URL` | `http://localhost:8080` | Public backend base URL used in signup confirmation links |
+| `NOTIFICATIONS_EMAIL_PROVIDER` | `smtp` | Email transport (`smtp` or `gmail-api`) |
+| `NOTIFICATIONS_EMAIL_FROM` | empty | Sender address, required for Gmail API |
+| `APP_VERIFICATION_BASE_URL` | `http://localhost:8080` | Public backend base URL used in signup confirmation and temporary access invitation links |
 | `SPRING_MAIL_SMTP_CONNECTION_TIMEOUT` | `10000` | SMTP connection timeout in milliseconds |
 | `SPRING_MAIL_SMTP_TIMEOUT` | `10000` | SMTP read timeout in milliseconds |
 | `SPRING_MAIL_SMTP_WRITE_TIMEOUT` | `10000` | SMTP write timeout in milliseconds |
@@ -644,7 +648,7 @@ The repository includes `Dockerfile` and `railway.json` for Railway deployment.
 2. Attach a PostgreSQL service that supports PostGIS.
 3. Set `JWT_SECRET` to a long random value before the first deploy.
 4. Set `APP_CORS_ALLOWED_ORIGINS` to the exact browser origins that should call the API.
-5. Configure SMTP/Twilio variables if production notifications are required.
+5. Configure the email provider and Twilio variables for the production notifications you use.
 
 The app maps Railway's `DATABASE_URL`, `DATABASE_PRIVATE_URL`, or `DATABASE_PUBLIC_URL` to Spring datasource properties automatically. The HTTP service listens on `8080`; the GPS listener uses `5000`.
 
@@ -654,12 +658,34 @@ Production recommendations:
 - Do not use the local JWT fallback.
 - Set demo seeding off with `DEMO_WALKERS_ENABLED=false` unless demo accounts are intentionally needed.
 - Set `SPRING_SQL_INIT_CONTINUE_ON_ERROR=false` once a versioned migration process replaces the compatibility bootstrap.
-- Configure SMTP/Twilio credentials through Railway secrets.
+- Store email and Twilio credentials in the backend service variables.
 - Monitor the admin metrics endpoint and database pool saturation.
+
+### Correo con Gmail en Railway Free, Trial y Hobby
+
+FiruApp puede enviar correos desde tu cuenta de Gmail mediante HTTPS. Este transporte funciona en los planes Free, Trial y Hobby de Railway, donde el SMTP saliente está bloqueado. Solo el titular de la cuenta remitente autoriza el envío. [Red saliente de Railway](https://docs.railway.com/networking/outbound-networking)
+
+1. En Google Cloud, elige tu proyecto y habilita la **Gmail API**. En **Google Auth Platform**, configura **Branding** y **Audience**. Si usas un Gmail personal, elige **External**. Mientras el proyecto esté en **Testing**, agrega tu dirección Gmail a **Test users**. En **Data Access** selecciona únicamente `https://www.googleapis.com/auth/gmail.send`. [Pantalla de consentimiento](https://developers.google.com/workspace/guides/configure-oauth-consent) · [Permiso de envío de Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes)
+2. En **Clients**, crea un cliente OAuth de tipo **Web application**. Registra `https://developers.google.com/oauthplayground` como URI de redirección autorizada, sin barra final. En el engranaje del Playground de Google, selecciona **Use your own OAuth credentials**, introduce el ID y el secreto de ese cliente y elige **Offline** en **Access type** y **Consent** en **Force prompt**. [OAuth 2.0 Playground de Google](https://developers.google.com/oauthplayground/)
+3. En **Step 1**, introduce el permiso `https://www.googleapis.com/auth/gmail.send` y pulsa **Authorize APIs** con el Gmail remitente. En **Step 2**, pulsa **Exchange authorization code for tokens** y copia el valor de **Refresh token**. Este token permite que el backend envíe correo aunque hayas cerrado la sesión. [Acceso sin conexión](https://developers.google.com/identity/protocols/oauth2/web-server#offline)
+4. En la pestaña **Variables** del servicio backend de Railway, configura las variables de la tabla. Introduce los valores privados directamente en Railway. Aplica los cambios y despliega el servicio. [Variables de Railway](https://docs.railway.com/variables)
+
+| Variable del backend | Valor |
+| --- | --- |
+| `NOTIFICATIONS_EMAIL_PROVIDER` | `gmail-api` |
+| `NOTIFICATIONS_EMAIL_FROM` | Dirección de Gmail que autorizó el envío o un alias verificado de esa cuenta |
+| `GMAIL_CLIENT_ID` | ID del cliente OAuth del paso 2 |
+| `GMAIL_CLIENT_SECRET` | Secreto del mismo cliente |
+| `GMAIL_REFRESH_TOKEN` | Refresh token del paso 3 |
+| `APP_VERIFICATION_BASE_URL` | URL HTTPS pública del backend para los enlaces de confirmación de registro y las invitaciones de acceso temporal |
+
+Para comprobar la entrega, registra una cuenta de prueba en FiruApp con otra dirección que controles y abre el enlace del correo de confirmación.
+
+**Vigencia del token.** Con audiencia **External** en estado **Testing**, Google caduca el refresh token a los siete días para este permiso. Para uso continuo, publica el proyecto en **Production**, completa la verificación si Google la requiere y repite la autorización para guardar el nuevo token en Railway. [Caducidad de los tokens de Google](https://developers.google.com/identity/protocols/oauth2#expiration)
 
 ## Notifications and external integrations
 
-- Email uses Spring Mail/SMTP.
+- Email supports Gmail API over HTTPS and Spring Mail/SMTP.
 - SMS uses Twilio when configured.
 - WhatsApp uses the Twilio WhatsApp sender when enabled.
 - Real-time alert events use Spring's in-memory STOMP broker and `/topic/alerts/{ownerId}`.

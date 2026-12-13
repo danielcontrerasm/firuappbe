@@ -1,11 +1,7 @@
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { resolve } = require("node:path");
 const test = require("node:test");
-const vm = require("node:vm");
+const { ElementStub, openApp: openTestApp, afterAsyncEvents, deferredResponse } = require("./app-harness.cjs");
 
-const appPath = resolve(__dirname, "../../main/resources/static/app.js");
-const appSource = readFileSync(appPath, "utf8");
 const group = {
     id: 17,
     groupName: "Find Milo",
@@ -17,101 +13,14 @@ const group = {
 };
 const messagePath = `/api/search-groups/${group.id}/messages`;
 
-class ElementStub {
-    constructor() {
-        this.dataset = {};
-        this.childrenBySelector = new Map();
-        this.listeners = new Map();
-    }
-
-    set innerHTML(markup) {
-        this.markup = markup;
-        this.childrenBySelector.clear();
-    }
-
-    get innerHTML() {
-        return this.markup;
-    }
-
-    querySelector(selector) {
-        return this.childrenBySelector.get(selector) ?? null;
-    }
-
-    querySelectorAll() {
-        return [];
-    }
-
-    addEventListener(event, listener) {
-        this.listeners.set(event, listener);
-    }
-
-    setAttribute() {}
-}
-
 async function openApp(handleRequest) {
-    const elements = new Map();
-    const pollers = [];
-    const element = (selector) => {
-        if (!elements.has(selector)) elements.set(selector, new ElementStub());
-        return elements.get(selector);
-    };
-    const context = vm.createContext({
-        console,
-        document: {
-            body: new ElementStub(),
-            getElementById: element,
-            querySelector: element,
-            querySelectorAll: () => []
-        },
-        localStorage: { getItem: () => null },
-        setInterval: (callback) => pollers.push(callback),
-        setTimeout: () => 0,
-        clearTimeout: () => {},
-        Headers,
-        FormData: class {
-            constructor(form) {
-                this.fields = form.fields;
-            }
-
-            entries() {
-                return Object.entries(this.fields);
-            }
-        },
-        fetch: async (path, options) => {
-            const url = new URL(path, "https://firuapp.test");
-            let data = await handleRequest(url, options);
-            if (data === undefined) {
-                if (["/api/public/walkers", "/api/search-groups/my/rejoin-options", "/api/dog-walks", "/api/alerts"]
-                    .includes(url.pathname)) {
-                    data = [];
-                } else if (url.pathname === "/api/search-groups") {
-                    data = [group];
-                } else {
-                    throw new Error(`Unexpected request to ${url.pathname}`);
-                }
-            }
-            return new Response(JSON.stringify(data));
-        }
+    const app = await openTestApp(async (url, options) => {
+        const result = await handleRequest(url, options);
+        if (result === undefined && url.pathname === "/api/search-groups") return [group];
+        return result;
     });
-    const run = (script) => vm.runInContext(script, context, { filename: appPath });
-    run(appSource);
-    await afterAsyncEvents();
-    run(`state.token = "test-token"; state.me = { id: 5, name: "Volunteer", role: "ADMIN" };`);
-    return { element, pollers, run };
-}
-
-function afterAsyncEvents() {
-    return new Promise((done) => setImmediate(done));
-}
-
-function deferredResponse() {
-    let resolveResponse;
-    let rejectResponse;
-    const promise = new Promise((resolve, reject) => {
-        resolveResponse = resolve;
-        rejectResponse = reject;
-    });
-    return { promise, resolve: resolveResponse, reject: rejectResponse };
+    app.run(`state.token = "test-token"; state.me = { id: 5, name: "Volunteer", role: "ADMIN" };`);
+    return app;
 }
 
 function mountGroupChat(app) {

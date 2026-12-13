@@ -210,8 +210,8 @@ La visibilidad pública de un grupo no elimina el requisito de iniciar sesión p
 | RF-SOL-001 | Solicitar paseo | Usuario autenticado elige paseador aprobado/activo, mascota propia opcional, fecha, duración, presupuesto y dirección. | Crea PENDING; mascota ajena o paseador no disponible se rechaza; notas iniciales crean mensaje. | OBS | [WalkerMarketplaceService][market] `createWalkRequest`; — |
 | RF-SOL-002 | Listar solicitudes de mi rol | Dueño ve propias; WALKER ve asignadas; admin ve todas. | Solo devuelve solicitudes del ámbito aplicable, paginadas hasta 200. Definir cuenta que actúa como dueño y paseador. | OBS | [WalkerMarketplaceService][market] `listMyWalkRequests`; D05; — |
 | RF-SOL-003 | Consultar detalle de solicitud | Dueño, paseador asignado o administrador. | Devuelve detalle y paseo asociado si existe; tercero recibe rechazo. | OBS | [WalkerMarketplaceService][market] `getWalkRequest/assertRequestAccess`; — |
-| RF-SOL-004 | Cotizar paseo | Paseador asignado/admin fija precio y estado de negociación. | Sin estado usa NEGOTIATING; definir transiciones válidas, pues hoy acepta cualquier valor del enum del DTO. | PAR | [WalkerMarketplaceService][market] `quoteWalkRequest`; D05; — |
-| RF-SOL-005 | Decidir sobre solicitud | Dueño/admin acepta, rechaza o cancela. | Solo admite ACCEPTED, REJECTED o CANCELLED; falta restringir desde qué estados y conciliar un paseo ya iniciado. | PAR | [WalkerMarketplaceService][market] `decideWalkRequest`; D05; — |
+| RF-SOL-004 | Cotizar paseo | El paseador asignado o el administrador puede cotizar o rechazar mientras la solicitud está pendiente o en negociación. | La cotización guarda la tarifa y deja el estado en NEGOTIATING o REJECTED. | OBS | [WalkerMarketplaceService][market] `quoteWalkRequest` |
+| RF-SOL-005 | Decidir sobre solicitud | El dueño confirma la reserva. El dueño o el administrador pueden rechazarla o cancelarla. | Queda registrada la confirmación del dueño. Cancelar un paseo en curso cierra también el paseo asociado. | OBS | [WalkerMarketplaceService][market] `decideWalkRequest` |
 | RF-SOL-006 | Consultar conversación de solicitud | Dueño, paseador asignado o admin consulta mensajes. | Orden ascendente, paginación; tercero no accede. | OBS | [WalkerMarketplaceService][market] `listMessages`; — |
 | RF-SOL-007 | Enviar mensaje de negociación | Participantes o admin envían texto no vacío. | Guarda remitente/fecha y actualiza la solicitud; falta validar longitud máxima de 2000 antes de persistir. | PAR | [WalkerMarketplaceService][market] `addMessage`, [WalkMessage][walk-message]; RNF-SEG-008; — |
 
@@ -219,12 +219,13 @@ La visibilidad pública de un grupo no elimina el requisito de iniciar sesión p
 
 | ID | Nombre | Actor y regla | Criterio de aceptación | Estado | Código y pruebas |
 | --- | --- | --- | --- | --- | --- |
-| RF-PSE-001 | Iniciar paseo | Paseador asignado/admin inicia solicitud ACCEPTED o NEGOTIATING. | Crea/reutiliza paseo, fija precio cotizado o presupuesto e inicio; ambos registros quedan IN_PROGRESS. Decidir si NEGOTIATING debe permitirse. | DEC | [WalkerMarketplaceService][market] `startWalk`; D05; — |
+| RF-PSE-001 | Iniciar paseo | El paseador asignado o el administrador inicia una solicitud aceptada. | El paseo y la solicitud pasan a IN_PROGRESS. Repetir el inicio conserva la hora original. | OBS | [WalkerMarketplaceService][market] `startWalk` |
 | RF-PSE-002 | Listar paseos | Dueño, paseador o admin consulta paseos de su ámbito. | Lista paginada por inicio con estados activos e históricos. | OBS | [WalkerMarketplaceService][market] `listMyDogWalks`; — |
 | RF-PSE-003 | Consultar paseo | Solo participantes o administrador. | Devuelve estado, precio, fechas y datos asociados; tercero es rechazado. | OBS | [WalkerMarketplaceService][market] `getDogWalk/assertDogWalkAccess`; — |
 | RF-PSE-004 | Registrar posición del paseo | Paseador asignado/admin reporta posición de paseo IN_PROGRESS. | Rechaza paseo terminado y dueño que intenta enviar posiciones; fecha de registro se asigna en servidor. | OBS | [WalkerMarketplaceService][market] `addWalkPosition`; — |
 | RF-PSE-005 | Consultar recorrido del paseo | Participantes/admin consultan posiciones. | Orden por fecha, defecto 500 y máximo 2000 por página. | OBS | [WalkerMarketplaceService][market] `listWalkPositions`; — |
-| RF-PSE-006 | Completar paseo | Paseador asignado/admin marca finalización. | Paseo y solicitud quedan COMPLETED con fecha final; definir estados de origen y repetición porque hoy no se comprueban. | PAR | [WalkerMarketplaceService][market] `completeWalk`; D05; — |
+| RF-PSE-006 | Completar paseo | El paseador asignado o el administrador finaliza un paseo en curso. | El paseo y la solicitud pasan a COMPLETED. Repetir la operación conserva la fecha de finalización. | OBS | [WalkerMarketplaceService][market] `completeWalk` |
+| RF-PSE-007 | Consultar mascota durante el paseo | El paseador asignado puede consultar la ficha y la última ubicación del collar tras la confirmación del dueño y el inicio del paseo. | El acceso vence al terminar, cancelar o agotar el tiempo autorizado. Solo se muestran posiciones del período vigente. | OBS | `WalkPetAccessService`, `WalkConfirmationIntegrationTest` |
 
 ### Notificaciones
 

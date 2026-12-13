@@ -21,7 +21,8 @@ public class GeofenceMapper {
                 geofence.getCenterLat(),
                 geofence.getCenterLng(),
                 geofence.getRadiusMeters(),
-                polygonToCoordinates(geofence.getPolygon())
+                polygonToCoordinates(geofence.getPolygon()),
+                geofence.isEnabled()
         );
     }
 

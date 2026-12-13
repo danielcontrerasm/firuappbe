@@ -21,8 +21,10 @@ import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -30,6 +32,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.util.UriComponentsBuilder;
 
 @Service
 @Transactional
@@ -42,6 +45,7 @@ public class TemporaryPetAccessService {
     private final PasswordEncoder passwordEncoder;
     private final NotificationService notificationService;
     private final AppTimeService appTimeService;
+    private final String publicBaseUrl;
 
     public TemporaryPetAccessService(
             TemporaryPetAccessRepository accessRepository,
@@ -50,7 +54,8 @@ public class TemporaryPetAccessService {
             CurrentUserService currentUserService,
             PasswordEncoder passwordEncoder,
             NotificationService notificationService,
-            AppTimeService appTimeService) {
+            AppTimeService appTimeService,
+            @Value("${app.verification-base-url:http://localhost:8080}") String publicBaseUrl) {
         this.accessRepository = accessRepository;
         this.petRepository = petRepository;
         this.userRepository = userRepository;
@@ -58,6 +63,7 @@ public class TemporaryPetAccessService {
         this.passwordEncoder = passwordEncoder;
         this.notificationService = notificationService;
         this.appTimeService = appTimeService;
+        this.publicBaseUrl = publicBaseUrl;
     }
 
     public Response create(Long petId, CreateRequest request, Authentication authentication) {
@@ -103,7 +109,11 @@ public class TemporaryPetAccessService {
                 .createdAt(Instant.now())
                 .build());
 
-        String invitationUrl = "/api/temporary-access/accept?token=" + invitationToken;
+        String invitationUrl = UriComponentsBuilder.fromUriString(publicBaseUrl)
+                .pathSegment("api", "temporary-access", "accept")
+                .queryParam("token", invitationToken)
+                .build()
+                .toUriString();
         String passwordLine = newUser
                 ? "Usuario: " + guest.getEmail() + "\nContraseña temporal: " + temporaryPassword + "\n"
                 : "Usa tus credenciales actuales para entrar.\n";
@@ -176,6 +186,24 @@ public class TemporaryPetAccessService {
         return findActive(user, pet).stream()
                 .filter(this::isCurrentlyActive)
                 .anyMatch(access -> Boolean.TRUE.equals(access.getCanViewLocation()));
+    }
+
+    /** Earliest start of the currently effective location grant, including today's recurring window. */
+    @Transactional(readOnly = true)
+    public Optional<Instant> currentLocationAccessStart(User user, Pet pet) {
+        return findActive(user, pet).stream()
+                .filter(this::isCurrentlyActive)
+                .filter(access -> Boolean.TRUE.equals(access.getCanViewLocation()))
+                .map(access -> {
+                    Instant start = access.getStartsAt().isAfter(access.getAcceptedAt())
+                            ? access.getStartsAt() : access.getAcceptedAt();
+                    if (Boolean.TRUE.equals(access.getRecurring())) {
+                        Instant dailyStart = appTimeService.now().toLocalDate().atTime(access.getRecurringStartTime())
+                                .atZone(appTimeService.zoneId()).toInstant();
+                        if (dailyStart.isAfter(start)) return dailyStart;
+                    }
+                    return start;
+                }).min(Instant::compareTo);
     }
 
     @Transactional(readOnly = true)

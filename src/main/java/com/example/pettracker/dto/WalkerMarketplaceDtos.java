@@ -120,7 +120,8 @@ public class WalkerMarketplaceDtos {
             WalkRequest.Status status,
             Instant createdAt,
             Instant updatedAt,
-            Long activeDogWalkId
+            Long activeDogWalkId,
+            Instant ownerConfirmedAt
     ) {}
 
     public record WalkMessageResponse(

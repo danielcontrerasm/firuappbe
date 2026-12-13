@@ -5,6 +5,7 @@ import com.example.pettracker.entity.User;
 import com.example.pettracker.repository.UserRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -16,6 +17,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Slf4j
 public class NotificationService {
+
+    @Value("${notifications.email.provider:smtp}")
+    private String emailProvider = "smtp";
+
+    private GmailApiMailSender gmailApiMailSender;
 
     @Value("${notifications.email.from:}")
     private String emailFrom;
@@ -36,6 +42,11 @@ public class NotificationService {
         this.messagingTemplate = messagingTemplate;
         this.userRepository = userRepository;
         this.smsProvider = smsProvider;
+    }
+
+    @Autowired(required = false)
+    void setGmailApiMailSender(GmailApiMailSender gmailApiMailSender) {
+        this.gmailApiMailSender = gmailApiMailSender;
     }
 
     public void sendSms(String to, String body) {
@@ -65,6 +76,13 @@ public class NotificationService {
         try {
             if (!hasText(to) || !hasText(subject) || !hasText(body)) {
                 log.warn("Email skipped: destination, subject, or body missing");
+                return false;
+            }
+            if ("gmail-api".equalsIgnoreCase(emailProvider)) {
+                return gmailApiMailSender != null && gmailApiMailSender.send(to, subject, body);
+            }
+            if (!"smtp".equalsIgnoreCase(emailProvider)) {
+                log.warn("Email skipped: unsupported notifications.email.provider");
                 return false;
             }
             if (mailSender == null) {

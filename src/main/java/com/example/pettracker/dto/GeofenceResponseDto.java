@@ -10,6 +10,7 @@ public record GeofenceResponseDto(
         Double centerLat,
         Double centerLng,
         Double radiusMeters,
-        List<List<Double>> coordinates
+        List<List<Double>> coordinates,
+        boolean enabled
 ) {
 }

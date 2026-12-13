@@ -90,7 +90,12 @@ twilio:
 
 notifications:
   email:
+    provider: ${NOTIFICATIONS_EMAIL_PROVIDER:smtp}
     from: ${NOTIFICATIONS_EMAIL_FROM:}
+    gmail:
+      client-id: ${GMAIL_CLIENT_ID:}
+      client-secret: ${GMAIL_CLIENT_SECRET:}
+      refresh-token: ${GMAIL_REFRESH_TOKEN:}
 
 app:
   verification-base-url: ${APP_VERIFICATION_BASE_URL:http://localhost:8080}

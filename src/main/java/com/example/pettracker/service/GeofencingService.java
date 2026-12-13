@@ -118,13 +118,24 @@ public class GeofencingService {
     }
 
     @Transactional
+    public GeofenceResponseDto setEnabled(Long petId, Long geofenceId, Boolean enabled, Authentication authentication) {
+        if (enabled == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "enabled is required");
+        }
+        Geofence geofence = requireManageableGeofence(petId, geofenceId, authentication);
+        geofence.setEnabled(enabled);
+        return GeofenceMapper.toDto(geofence);
+    }
+
+    @Transactional
     public void deleteById(Long petId, Long geofenceId, Authentication authentication) {
+        geofenceRepository.delete(requireManageableGeofence(petId, geofenceId, authentication));
+    }
+
+    private Geofence requireManageableGeofence(Long petId, Long geofenceId, Authentication authentication) {
         requireManageablePet(petId, authentication);
-        Geofence geofence = geofenceRepository.findById(geofenceId)
-                .filter(candidate -> candidate.getPet() != null
-                        && petId.equals(candidate.getPet().getId()))
+        return geofenceRepository.findByIdAndPetId(geofenceId, petId)
                 .orElseThrow(() -> notFound("Geofence not found"));
-        geofenceRepository.delete(geofence);
     }
 
     private Pet requireAccessiblePet(Long petId, Authentication authentication) {
@@ -200,7 +211,7 @@ public class GeofencingService {
     }
 
     public boolean isOutside(Location location) {
-        List<Geofence> geofences = geofenceRepository.findAllByPetIdOrderByIdAsc(location.getPet().getId());
+        List<Geofence> geofences = geofenceRepository.findAllByPetIdAndEnabledTrue(location.getPet().getId());
         if (geofences.isEmpty()) return false;
 
         Point point = geometryFactory.createPoint(new Coordinate(location.getLongitude(), location.getLatitude()));

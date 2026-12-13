@@ -88,8 +88,8 @@ public class DemoGpsSimulator {
     }
 
     private void publishOutsideGeofenceLocation(String petName, Point defaultCenter) {
-        findPet(petName).ifPresent(pet -> {
-            Geofence geofence = findOrCreateDemoCircleGeofence(pet, defaultCenter);
+        findPet(petName).flatMap(pet -> findOrCreateDemoGeofence(pet, defaultCenter)).ifPresent(geofence -> {
+            Pet pet = geofence.getPet();
             Point outside = outsidePointFor(geofence);
             publishLocation(pet, outside);
             // Demo alerts stay in this account; do not invoke real owner/volunteer notifications.
@@ -106,16 +106,18 @@ public class DemoGpsSimulator {
                         .filter(pet -> demoAccount.ownsDemoPet(owner, pet, petName)));
     }
 
-    private Geofence findOrCreateDemoCircleGeofence(Pet pet, Point center) {
-        return geofenceRepository.findAllByPetIdOrderByIdAsc(pet.getId()).stream()
-                .findFirst()
-                .orElseGet(() -> geofenceRepository.save(Geofence.builder()
-                        .pet(pet)
-                        .type(Geofence.Type.CIRCLE)
-                        .centerLat(center.latitude())
-                        .centerLng(center.longitude())
-                        .radiusMeters(DEFAULT_DEMO_RADIUS_METERS)
-                        .build()));
+    private Optional<Geofence> findOrCreateDemoGeofence(Pet pet, Point center) {
+        List<Geofence> existing = geofenceRepository.findAllByPetIdOrderByIdAsc(pet.getId());
+        if (!existing.isEmpty()) {
+            return existing.stream().filter(Geofence::isEnabled).findFirst();
+        }
+        return Optional.of(geofenceRepository.save(Geofence.builder()
+                .pet(pet)
+                .type(Geofence.Type.CIRCLE)
+                .centerLat(center.latitude())
+                .centerLng(center.longitude())
+                .radiusMeters(DEFAULT_DEMO_RADIUS_METERS)
+                .build()));
     }
 
     private Point outsidePointFor(Geofence geofence) {

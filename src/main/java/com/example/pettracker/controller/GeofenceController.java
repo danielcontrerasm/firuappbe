@@ -44,6 +44,15 @@ public class GeofenceController {
         return ResponseEntity.noContent().build();
     }
 
+    @PutMapping("/{petId}/{geofenceId}/enabled")
+    public ResponseEntity<GeofenceResponseDto> setEnabled(
+            @PathVariable Long petId,
+            @PathVariable Long geofenceId,
+            @RequestBody EnabledRequest request,
+            Authentication authentication) {
+        return ResponseEntity.ok(geofencingService.setEnabled(petId, geofenceId, request.enabled(), authentication));
+    }
+
     @DeleteMapping("/{petId}/{geofenceId}")
     public ResponseEntity<Void> deleteOne(
             @PathVariable Long petId,

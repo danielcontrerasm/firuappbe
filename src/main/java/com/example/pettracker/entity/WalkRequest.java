@@ -17,6 +17,8 @@ import lombok.NoArgsConstructor;
 @Builder
 public class WalkRequest {
 
+    public static final int DEFAULT_DURATION_MINUTES = 60;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -55,6 +57,15 @@ public class WalkRequest {
     private Instant createdAt;
 
     private Instant updatedAt;
+
+    private Instant ownerConfirmedAt;
+
+    public Integer effectiveDurationMinutes() {
+        if (pet != null && durationMinutes == null) {
+            return DEFAULT_DURATION_MINUTES;
+        }
+        return durationMinutes;
+    }
 
     public enum Status {
         PENDING,
