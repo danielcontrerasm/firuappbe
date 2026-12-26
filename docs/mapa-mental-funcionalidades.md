@@ -29,6 +29,10 @@ mindmap
       Invitación temporal por enlace
       Horarios y vencimiento
       Aceptar revocar y consultar accesos
+    Paseos directos por mascota
+      Inicio por el dueño o cuidador temporal
+      Paseo actual y finalización
+      Ruta del collar e historial según permisos
     GPS y geolocalización
       Ingesta TCP de dispositivos
         Decodificadores V41 JT808 ASCII Topin
@@ -44,7 +48,8 @@ mindmap
           Exportar CSV y PDF
     Geocercas y alertas
       Zonas circulares y polígonos
-      Evaluar entrada y salida
+      Activar o desactivar cada zona
+      Evaluar si está fuera de todas las zonas activas
       Crear y consultar alertas
       Cerrar alertas
     Grupos de búsqueda
@@ -69,10 +74,12 @@ mindmap
       Administración y aprobación
       Solicitudes cotizaciones y decisiones
       Conversación sobre solicitud
-      Iniciar y completar paseo
-      Mapa y posiciones del paseo
+      Confirmación del dueño
+      Inicio, finalización o cancelación del paseo
+      Ficha y ubicación del collar por tiempo limitado
+      Mapa y posiciones del paseador
     Notificaciones
-      Correo SMTP
+      Correo por SMTP o API de Gmail
       SMS y WhatsApp
       Alertas en tiempo real
       Avisos de pérdida y recuperación
@@ -132,7 +139,7 @@ Más detalle: [Mascotas](catalogo-requisitos.md#mascotas).
 - **Acceso permanente:** compartir una mascota con una cuenta existente, consultar personas autorizadas y revocar un acceso.
 - Las personas autorizadas pueden consultar recursos permitidos, pero no obtienen automáticamente permisos para editar la mascota o gestionar otros accesos.
 - **Acceso temporal:** el dueño puede invitar un cuidador con fecha de inicio y fin y permisos seleccionados.
-- El enlace se acepta mediante token; el acceso solo es efectivo cuando está aceptado, vigente y activo.
+- El enlace de invitación usa la base pública de verificación (`APP_VERIFICATION_BASE_URL`) y un token de aceptación. El acceso solo es efectivo cuando está aceptado, vigente y activo.
 - El dueño puede listar o revocar accesos temporales. El vencimiento también se procesa automáticamente.
 - Algunas funciones temporales, como horarios recurrentes, dependen del plan. Los permisos de ubicación, historial y alertas son conceptos separados.
 
@@ -152,7 +159,7 @@ Más detalle: [Acceso permanente compartido](catalogo-requisitos.md#acceso-perma
 - Registrar ubicación manual desde la API. Una fecha futura devuelve HTTP 400 y los registros manuales no afectan el orden del collar.
 - Consultar última ubicación, historial según plan, ruta de las últimas tres horas y rutas entre fechas.
 - Resolver dirección, barrio o comuna de una posición mediante el servicio de geocodificación configurado.
-- Calcular distancia semanal con las posiciones de los paseos. Este resumen corresponde al paseo del perro y no a la ruta del collar GPS.
+- Calcular la distancia semanal a partir de las posiciones reportadas en los paseos del marketplace. La ruta del collar de un paseo directo se consulta por separado.
 - Exportar historial en CSV o PDF según permisos y plan.
 - Los límites de rutas y reportes pueden restringir la consulta; no representan una política de borrado del historial.
 
@@ -161,9 +168,9 @@ Consulta [Dispositivos GPS e ingestión](catalogo-requisitos.md#dispositivos-gps
 ### 6. Geocercas y alertas
 
 - Crear geocercas circulares con centro y radio, o poligonales a partir de coordenadas.
-- Listar y eliminar geocercas de una mascota, sujetas a los permisos y límites del plan.
-- Evaluar la posición contra las zonas seguras. La ubicación más reciente también se revisa al crear una nueva zona.
-- Guardar alertas de geocerca cuando la posición está fuera de todas las zonas configuradas.
+- Consultar todas las zonas de una mascota accesible. El dueño o un administrador puede eliminarlas o cambiar `enabled` por zona. Una zona desactivada conserva su geometría y sigue contando para el límite del plan.
+- Al crear una zona, el sistema la activa y evalúa la última ubicación disponible. Al reactivarla, la incluye a partir de la siguiente evaluación.
+- Una posición fuera de todas las zonas activas genera una alerta de geocerca. Sin zonas activas se suspende esa evaluación.
 - Consultar alertas abiertas y cerrarlas conservando el registro.
 - Avisar al dueño y, según el flujo configurado, a miembros activos de grupos vinculados a la mascota.
 
@@ -194,21 +201,31 @@ Más detalle: [Grupos de búsqueda](catalogo-requisitos.md#grupos-de-búsqueda) 
 
 Más detalle: [Chat de búsqueda](catalogo-requisitos.md#chat-de-búsqueda).
 
-### 9. Marketplace de paseadores y paseos
+### 9. Paseadores y paseos
+
+#### Paseos directos por mascota
+
+- El dueño o un cuidador temporal con acceso vigente puede consultar el paseo actual e iniciar uno sin reservar paseador. Si ya hay un paseo en curso, se devuelve su estado. El dueño puede finalizar cualquier paseo directo de su mascota. El cuidador solo puede finalizar el que inició y mientras conserve el acceso.
+- La ruta se construye con posiciones del collar de esa mascota durante el paseo. Un cuidador con permiso de ubicación y sin historial solo ve puntos desde que su autorización actual se hizo efectiva. Sin permiso de ubicación puede gestionar el paseo sin ver puntos en vivo.
+- El historial incluye los paseos directos completados. Tanto el listado como la ruta histórica requieren permiso de historial y aplican la ventana del plan del lector según la fecha de inicio.
+
+Consulta [Paseos directos por mascota](catalogo-requisitos.md#paseos-directos-por-mascota).
+
+#### Marketplace de paseadores
 
 - Los visitantes consultan el catálogo de paseadores activos y aprobados; una persona puede solicitar un perfil de paseador.
 - Administración puede listar, crear, aprobar, actualizar, desactivar o eliminar perfiles.
-- Un dueño crea una solicitud con paseador, fecha, duración, presupuesto, dirección y, opcionalmente, mascota.
-- Dueño y paseador consultan la solicitud, conversan y negocian; el paseador cotiza y el dueño acepta, rechaza o cancela.
-- El paseador inicia el paseo acordado, envía posiciones durante la ejecución y lo marca como terminado.
-- Los participantes consultan el estado, las posiciones y el recorrido del paseo en el mapa.
+- El dueño solicita un paseo y puede asociar una mascota propia. La duración debe ser positiva y, si hay mascota y se omite, se usan 60 minutos.
+- Los participantes conversan y negocian. El paseador puede cotizar o rechazar. Solo el dueño confirma la reserva. El inicio exige `ACCEPTED` y, si hay mascota, que no tenga otro paseo en curso.
+- Tras la confirmación del dueño, el paseador asignado puede consultar la ficha y la última posición del collar mientras coincidan el horario reservado y el paseo real. Por ejemplo, si la reserva es de 10:00 a 11:00 y el paseo empieza a las 10:15, el acceso vence a las 11:00. Sin horario previsto, la duración se cuenta desde el inicio real. Cancelar o completar el paseo corta el acceso.
+- Durante el paseo, el paseador envía sus posiciones para el mapa de los participantes. Al terminar o cancelar se actualizan tanto la solicitud como el paseo.
 - No se procesa el pago del servicio desde este backend.
 
 Más detalle: [Catálogo y administración de paseadores](catalogo-requisitos.md#catálogo-y-administración-de-paseadores), [Solicitudes y negociación de paseos](catalogo-requisitos.md#solicitudes-y-negociación-de-paseos) y [Ejecución de paseos](catalogo-requisitos.md#ejecución-de-paseos).
 
 ### 10. Notificaciones
 
-- **Correo SMTP:** confirmación de cuenta y otros mensajes de la aplicación.
+- El correo de confirmación, las invitaciones y los avisos usan SMTP por defecto. Con `NOTIFICATIONS_EMAIL_PROVIDER=gmail-api` se envían por HTTPS mediante Gmail y OAuth 2.0.
 - **SMS y WhatsApp:** integración con Twilio, condicionada a la configuración disponible.
 - **Tiempo real:** publicación de algunas alertas mediante WebSocket.
 - **Mascota perdida/encontrada:** avisos asociados al cambio de estado.
@@ -224,6 +241,8 @@ Más detalle: [Notificaciones](catalogo-requisitos.md#notificaciones).
 - Administración de paseadores cubre perfiles y su estado de aprobación.
 - El panel de métricas reúne contadores de HTTP, base de datos, conexiones Hikari e ingestión GPS; varios contadores son locales al proceso.
 - El panel estático incluido en este repositorio brinda flujos de registro/sesión, vistas de dueño/paseador/admin, marketplace, solicitudes, conversación, mapa del paseo, grupos, alertas y métricas.
+- La opción **Confirmar paseo** informa al dueño del acceso que concede. **Ver ficha del perro** permite al paseador consultar la ficha y volver a cargar la última posición. El panel borra la ubicación al vencer el acceso y descarta respuestas tardías de otra solicitud o sesión.
+- Los controles de paseos directos y de activación de geocercas están disponibles por API. El panel estático todavía no ofrece esas acciones.
 - El sondeo de la bandeja conserva los borradores de grupos. El panel descarta respuestas de grupos y chat superadas por solicitudes más recientes o por un cambio de sesión.
 - El panel estático no representa todas las operaciones disponibles por API. La documentación menciona también un cliente React de otro repositorio; su alcance no se valida aquí.
 
@@ -234,6 +253,7 @@ Más detalle: [Administración y panel web](catalogo-requisitos.md#administraci�
 - Crear perfiles y cuentas demo de paseadores de forma opcional/configurable.
 - Preparar mascotas y recorridos sintéticos para la cuenta demo configurada.
 - Simular posiciones GPS y alertas para mascotas de demostración sin afectar las mascotas reales.
+- Para simular una salida, se usa la primera zona activa. Si todas están desactivadas se omite la salida. Solo se crea un círculo de demostración cuando la mascota carece de zonas.
 
 Más detalle: [Datos de demostración](catalogo-requisitos.md#datos-de-demostración).
 

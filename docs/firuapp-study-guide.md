@@ -17,6 +17,11 @@ Useful files in this project (Transit lives in its sibling project):
 - `src/main/java/com/example/pettracker/controller/PetController.java`
 - `src/main/java/com/example/pettracker/service/LocationService.java`
 - `src/main/java/com/example/pettracker/service/GpsIngestionService.java`
+- `src/main/java/com/example/pettracker/service/PetWalkService.java`
+- `src/main/java/com/example/pettracker/service/WalkPetAccessService.java`
+- `src/main/java/com/example/pettracker/service/WalkerMarketplaceService.java`
+- `src/main/java/com/example/pettracker/service/VolunteerService.java`
+- `src/main/java/com/example/pettracker/service/SearchGroupChatService.java`
 - `src/main/java/com/example/pettracker/security/JwtAuthFilter.java`
 - `src/main/java/com/example/pettracker/security/SecurityConfig.java`
 - `src/main/java/com/example/pettracker/repository/LocationRepository.java`
@@ -83,7 +88,7 @@ Simple concept:
 
 FiruApp example:
 
-`PetController.applyPetFields(...)` copies request values into an existing pet:
+`PetMapper.applyToEntity(...)` copies request values into an existing pet.
 
 ```java
 pet.setName(request.name());
@@ -1068,18 +1073,18 @@ Common terminal operations:
 
 FiruApp example:
 
-`PetController.list(...)` uses a stream to convert `Pet` entities into `PetDto` responses:
+`PetService.listForCurrentUser(...)` uses a stream to convert `Pet` entities into `PetDto` responses.
 
 ```java
-return petService.listForUser(user).stream()
-        .map(this::toPetDto)
+return listForUser(user, page, size).stream()
+        .map(petMapper::toDtoWithNeighborhood)
         .toList();
 ```
 
 What happens:
 
 1. `stream()` starts the pipeline.
-2. `map(this::toPetDto)` is intermediate.
+2. `map(petMapper::toDtoWithNeighborhood)` is intermediate.
 3. `toList()` is terminal and executes the pipeline.
 
 Important:
@@ -1089,8 +1094,8 @@ Without a terminal operation, the stream does nothing.
 Find the error:
 
 ```java
-petService.listForUser(user).stream()
-        .map(this::toPetDto);
+listForUser(user, page, size).stream()
+        .map(petMapper::toDtoWithNeighborhood);
 ```
 
 Question:
@@ -1280,26 +1285,18 @@ Simple concept:
 
 FiruApp example:
 
-`WalkerMarketplaceService.startWalk(...)` uses `orElseGet` correctly:
+`WalkerMarketplaceService.toWalkRequestResponse(...)` maps the request ID to the associated walk ID when one exists.
 
 ```java
-Optional<DogWalk> existing = dogWalkRepository.findByWalkRequestId(walkRequestId);
-DogWalk dogWalk = existing.orElseGet(() -> DogWalk.builder()
-        .walkRequest(walkRequest)
-        .owner(walkRequest.getOwner())
-        .walkerProfile(walkRequest.getWalkerProfile())
-        .pet(walkRequest.getPet())
-        .status(DogWalk.Status.IN_PROGRESS)
-        .build());
+Map<Long, Long> walkIds = dogWalkRepository.findByWalkRequestId(walkRequest.getId())
+        .map(dogWalk -> Map.of(walkRequest.getId(), dogWalk.getId()))
+        .orElseGet(Map::of);
 ```
 
-Why `orElseGet` is correct:
-
-The builder only runs if there is no existing `DogWalk`.
-
-Bad version:
+`Map::of` supplies an empty map only when the lookup returns an empty optional. Consider a more expensive fallback in this hypothetical example.
 
 ```java
+Optional<DogWalk> existing = dogWalkRepository.findByWalkRequestId(walkRequest.getId());
 DogWalk dogWalk = existing.orElse(DogWalk.builder()
         .walkRequest(walkRequest)
         .owner(walkRequest.getOwner())
@@ -1370,15 +1367,17 @@ private User owner;
 
 This is aggregation-like. A `User` can exist without one specific `Pet`.
 
-`DogWalk` has a walker profile, owner, and pet:
+`DogWalk` represents two kinds of walks.
 
 ```java
 private User owner;
+private WalkRequest walkRequest;
 private DogWalkerProfile walkerProfile;
+private User startedBy;
 private Pet pet;
 ```
 
-Those referenced objects can exist outside the walk.
+Those referenced objects can exist outside the walk. A marketplace walk references a request and walker profile. A direct walk records the pet in `pet` and the initiating user in `startedBy`, leaving both marketplace references empty.
 
 FiruApp composition-like example:
 
@@ -1705,13 +1704,13 @@ A Spring Boot app often has layers:
 
 FiruApp example:
 
-Pet location flow:
+Follow a manual location submission through the layers.
 
 1. `PetController.addLocation(...)`
-2. `LocationService.save(...)`
-3. `GpsIngestionService.processGpsUpdate(...)`
-4. `LocationRepository.save(...)`
-5. `LocationDTO` response
+2. `PetService.addLocation(...)` checks access, parses the timestamp and builds a location.
+3. `LocationService.save(...)` calls `GpsIngestionService.processGpsUpdate(...)`.
+4. The ingestion service rejects future timestamps, saves through `LocationRepository` and submits an asynchronous geofence check.
+5. `LocationService` enriches the result and returns a `LocationDTO`. The controller responds with HTTP 201.
 
 Exercise:
 
@@ -2158,6 +2157,12 @@ Answer:
 
 It lets you turn optional behavior on or off by configuration without changing code.
 
+### Selecting an email provider
+
+`NotificationService.sendEmail(...)` uses SMTP by default. Set `NOTIFICATIONS_EMAIL_PROVIDER=gmail-api` to enable the `GmailApiMailSender` bean. Its constructor checks `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` and a valid `NOTIFICATIONS_EMAIL_FROM` mailbox at startup. A failed Gmail submission returns `false` without falling back to SMTP.
+
+Compare the constructor checks with `GmailApiMailSenderTest`. Its local HTTP server simulates OAuth refresh, a revoked token and an incomplete send acknowledgment.
+
 ## 3I. Qualifiers And Multiple Beans Of The Same Type
 
 Simple concept:
@@ -2180,18 +2185,16 @@ public Executor gpsExecutor() {
 }
 ```
 
-`GpsIngestionService` asks for the GPS executor:
+`GpsIngestionService` uses two qualified executors. Here are the relevant constructor parameters.
 
 ```java
-public GpsIngestionService(
-        @Qualifier("gpsExecutor") Executor gpsExecutor
-) {
-}
+@Qualifier("gpsExecutor") Executor gpsExecutor,
+@Qualifier("gpsTerminalLookupExecutor") Executor gpsTerminalLookupExecutor
 ```
 
 Why this matters:
 
-Without the qualifier, Spring may not know which `Executor` bean to inject.
+Spring can distinguish the pool that drains locations in direct mode from the pool that refreshes terminal lookups. `AlertConfig` sets separate queue and thread limits for each pool.
 
 Exercise:
 
@@ -2237,7 +2240,8 @@ Current domains:
 - GPS tracking
 - Geofencing
 - Walker marketplace
-- Transit tracking
+- Search groups and chat
+- Direct walks and temporary pet access
 - Notifications
 - Authentication/security
 - Admin metrics
@@ -2290,7 +2294,7 @@ gps
 geofence
 notification
 walker
-transit
+search-groups
 security
 ```
 
@@ -3048,27 +3052,20 @@ Examples:
 - `GET /api/pets/1` is idempotent.
 - `DELETE /api/pets/1` is idempotent in result.
 - `PUT /api/pets/1` should be idempotent.
-- `POST /api/pets/1/locations` is not idempotent because every call creates a new location.
+- `PUT /api/geofences/1/2/enabled` with `{"enabled":false}` leaves the fence disabled even if sent twice. Toggle operations that invert the current flag would behave differently on retry.
+- `POST /api/pets/1/locations` can create a new manual location on every successful call.
 
-FiruApp example:
+### What counts as a duplicate?
 
-If the same tracker sends the same location twice, FiruApp may store duplicate rows unless an idempotency key is added.
+| Operation | How the backend handles a repeat |
+| --- | --- |
+| Decoded GPS fix | Within one instance, the service compares the fix time with the latest tracker timestamp for the pet under a per-pet lock. Equal or older times return `REJECTED`. Manual rows do not advance this timestamp. |
+| `POST /api/pets/{petId}/walks/start` | The service locks the pet and returns the current walk if one is already in progress. After it ends, another start can create a new session. |
+| `POST /api/search-groups/{searchGroupId}/join` | For an open group, a new or reactivated membership returns 201, an active one returns 200 and a revoked member receives 202. Repeat requests for the same pending rejoin reuse its ID until the creator decides. |
 
-Design improvement:
+**Exercise.** A tracker sends two valid fixes with different coordinates and the same timestamp for one pet. The first is saved. What happens to the second?
 
-Add a unique external event ID or `(pet_id, timestamp, latitude, longitude)` duplicate protection.
-
-Exercise:
-
-Write a field name that could make GPS ingestion idempotent:
-
-```text
-____________________
-```
-
-Possible answer:
-
-`eventId`, `messageId`, `deviceSequence`, or `idempotencyKey`.
+The timestamp check rejects it, even though the coordinates differ. This ordering rule cannot deduplicate a manual HTTP retry. Project 2 explores adding an explicit key to that endpoint.
 
 ## 7. API Optimization
 
@@ -3082,6 +3079,7 @@ FiruApp examples:
 - `LocationService.getPetRouteLast3Hours(...)` limits to `DEFAULT_ROUTE_LIMIT`.
 - `@EntityGraph(attributePaths = "pet")` reduces lazy loading queries.
 - Reverse geocoding is avoided on `/route` because it could call Nominatim hundreds of times.
+- `LocationRepository.findWalkFixes(...)` projects only latitude, longitude and timestamp from tracker rows in the requested interval. It orders by timestamp, then ID.
 
 Find the performance bug:
 
@@ -3222,6 +3220,14 @@ FiruApp example:
 
 `LocationService.getNeighborhoodByPetId(...)` is transactional because it may load a location, enrich it, and save new neighborhood fields.
 
+### Two ways transactions protect concurrent requests
+
+**Starting a walk.** Both direct starts and marketplace starts for a pet take a pessimistic write lock with `PetRepository.findForWalkUpdate(...)` before checking for an active walk. If the direct start wins, a competing marketplace start returns 409. If the marketplace start wins, the direct caller receives that session with `directWalk=false` and `canFinish=false`. A retry for the same in-progress marketplace request returns its existing walk.
+
+**Reading group chat.** `GET /api/search-groups/{searchGroupId}/messages/latest?size=50` returns `page` and `messages`. The service counts and reads under `REPEATABLE_READ` so a concurrent post cannot change the snapshot between queries. Messages are sorted by creation time, then ID. A page defaults to 50 messages and has a maximum of 200.
+
+Try it with 51 messages and a page size of 50. The latest page has index 1 and contains just message 51. An empty chat returns page 0 with an empty list. A post locks the group before checking access and closed status.
+
 Read-only example:
 
 ```java
@@ -3259,12 +3265,19 @@ FiruApp schema examples:
 
 ```sql
 CREATE INDEX IF NOT EXISTS idx_location_pet_timestamp ON location(pet_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_location_tracker_pet_timestamp ON location(pet_id, timestamp DESC) WHERE tracker_recorded;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_pet_terminal_id ON pet(terminal_id) WHERE terminal_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_volunteer_user_search_group
+    ON volunteer(user_id, search_group_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_volunteer_rejoin_pending
+    ON volunteer_rejoin_requests(volunteer_id) WHERE status = 'PENDING';
 ```
 
 Why indexes matter:
 
-`GET /api/pets/{id}/route` filters by `pet_id` and `timestamp`. The index helps the database find rows faster.
+`GET /api/pets/{id}/route` filters by `pet_id` and `timestamp`. The first index covers all sources. The partial index with `WHERE tracker_recorded` covers only collar rows, which helps the lookup of the most recent tracker timestamp.
+
+Compare the two volunteer indexes. One enforces a single membership per user and group. The other permits multiple resolved rejoin requests but only one pending request per membership.
 
 Exercise:
 
@@ -3367,11 +3380,29 @@ FiruApp example files:
 
 Common flow:
 
-1. User logs in.
+1. A user with a verified email address logs in.
 2. API returns JWT.
 3. Frontend sends `Authorization: Bearer <token>`.
 4. `JwtAuthFilter` validates token.
 5. Controller gets `Authentication`.
+
+### Authorization depends on the operation
+
+**Direct walks.** A pet owner or a caregiver with current temporary access can check the current walk and start one. The owner or the person who started a direct walk can finish it while still authorized. Permanent sharing alone does not grant these controls.
+
+Live route access requires location permission. A guest with location permission alone sees points from the later of the walk start and the currently accepted location window, including a recurring window's daily start. A caller with pet access but no location permission gets `canViewRoute=false` and no points. Completed routes and history require history permission and use the caller's plan window measured from the walk start.
+
+**Marketplace walks.** The owner confirms a request with `PUT /api/walk-requests/{id}/decision` and `{"status":"ACCEPTED"}`. The assigned walker starts it with `POST /api/walk-requests/{id}/start`. For `GET /api/walk-requests/{id}/pet`, `WalkPetAccessService` requires the assigned `WALKER`, matching pet, owner and profile, recorded confirmation, and both request and walk in progress.
+
+Suppose the owner confirms before a 10:00 appointment. The walker starts at 10:15 and the duration is 60 minutes (the default for a request with a pet). The walker can view the profile from 10:15 until 11:00.
+
+- Access starts at the latest of scheduled start, actual start and owner confirmation.
+- Access expires one booked duration after the earlier of the scheduled and actual starts. Without a schedule, use the actual start for both calculations. Completion or cancellation ends access immediately.
+- The response includes `expiresAt` and only the latest eligible collar fix, or `lastLocation=null` if there is none. Outside the window the endpoint returns 403.
+
+**Search groups.** A revoked member can use `GET /api/search-groups/my/rejoin-options` to see the group ID, name and pending request ID for their own inactive, revoked memberships in active groups. Leaving voluntarily clears the revoked flag. An ordinary volunteer who leaves a private group needs a manager to add them again.
+
+A pending request grants no chat access. Chat permits admins, the creator, the pet owner and active, non-revoked members. Other authenticated callers receive 404, even in public groups. Authorized readers can still read closed chats, while new posts return 409.
 
 ## 16. JWT
 
@@ -3419,7 +3450,7 @@ Web security protects against attacks like:
 
 FiruApp examples:
 
-- `canAccessPet(...)` prevents owners from reading other owners' pets.
+- `PetService` checks access to the pet and the permissions required for each location or history request.
 - Repositories use parameters, not string-concatenated SQL.
 - `PetDto` avoids exposing raw image bytes.
 
@@ -3438,7 +3469,7 @@ There is no authentication/authorization check. A user could read another user's
 
 Better:
 
-Check current user and call `canAccessPet(...)`.
+Pass `Authentication` to `PetService.getLocations(...)`. It checks pet access and location permission before loading points.
 
 ---
 
@@ -3497,7 +3528,7 @@ FiruApp example:
 Good log:
 
 ```java
-log.warn("GPS location for unknown terminalId={} lat={} lon={}", terminalId, latitude, longitude);
+log.warn("Rejecting invalid GPS fix protocol={} valid={}", protocol, gpsValid);
 ```
 
 Bad log:
@@ -3527,17 +3558,17 @@ FiruApp examples:
 - `AdminMetricsService`
 - `HttpRequestMetricsService`
 - `JdbcConnectionWatchdog`
-- GPS dropped tasks metric in `GpsIngestionService`
 
-Useful metrics:
+An admin can call `GET /api/admin/metrics` to inspect HTTP request and response counts, database transactions and connections, Hikari pool usage and GPS ingestion. Read the `gps` fields together.
 
-- Request count
-- Error count
-- Latency
-- DB connection pool usage
-- GPS queue drops
-- Login failures
-- Notification failures
+| Question | Fields to compare |
+| --- | --- |
+| How many decoded locations arrived and were saved? | `receivedLocations` and `persistedLocations` |
+| Are fixes invalid, stale, out of order or from unknown terminals? | `rejectedLocations` counts rejections and unknown terminals at the ingestion service. |
+| Was work dropped? | `failedTasks` includes drops. Check `droppedTasks` for direct mode and `droppedMessages` for queue mode. |
+| Is the optional queue growing? | Compare `messageQueueDepth`, `enqueuedMessages` and `processedQueuedMessages` when `messageQueueEnabled` is true. |
+
+**Exercise.** If `processedQueuedMessages` rises by 100, did the database gain 100 rows? A worker also counts rejected and failed messages as processed. Check `persistedLocations` to see how many were saved.
 
 Quiz:
 
@@ -3559,23 +3590,24 @@ A thread is one path of execution. Concurrency means multiple tasks can make pro
 
 FiruApp example:
 
-GPS ingestion uses an executor:
+Follow one decoded location in `GpsIngestionService.processDecodedLocation(...)`. The service returns a `CompletableFuture<GpsIngestionResult>` so the TCP handler can continue without blocking on database I/O.
+
+1. The service records receipt time and appends the message to a per-terminal queue before looking up the pet. The first message schedules work for that terminal.
+2. By default, `gpsExecutor` drains the terminal queue. With `GPS_INGESTION_MESSAGE_QUEUE_ENABLED=true`, dedicated consumers pick ready terminals. Both modes preserve arrival order per terminal. Different terminals can run concurrently when workers are available.
+3. The worker resolves the terminal, checks the GPS validity flag and coordinate bounds, and compares the fix time to receipt time. The defaults allow fixes up to 10 minutes old and 5 minutes ahead. A missing timestamp falls back to receipt time.
+4. The worker checks the latest tracker timestamp and saves under a per-pet lock. This covers two terminals briefly linked to the same pet during replacement within one application instance.
+
+Direct mode bounds queued and running work together (500 queue slots plus 4 maximum threads by default). Queue mode allows 10,000 pending messages and defaults to one consumer. Admission can fail when capacity is exhausted or shutdown has begun.
+
+The direct executor receives one drain operation per scheduled terminal.
 
 ```java
-@Qualifier("gpsExecutor") Executor gpsExecutor
+gpsExecutor.execute(() -> drainTerminal(terminalId));
 ```
 
-The service submits GPS processing work asynchronously:
+### What does a device acknowledgment mean?
 
-```java
-gpsExecutor.execute(() -> {
-    task.run();
-});
-```
-
-Why?
-
-GPS TCP handling should not block for slow database work.
+For JT/T 808 location reports, both `PERSISTED` and `REJECTED` can produce a positive acknowledgment. A rejected fix was handled without a new database row. `UNKNOWN_TERMINAL` and `FAILED` do not signal success. See `GpsMessageHandler` and the Topin acknowledgment path in `TopinLocationHandler`.
 
 ## 22. Thread Safety
 
@@ -3629,8 +3661,10 @@ Asynchronous:
 
 FiruApp examples:
 
-- Manual location `POST /api/pets/{id}/locations` is synchronous and returns saved data.
-- GPS decoded locations are processed asynchronously by `GpsIngestionService`.
+- Manual location `POST /api/pets/{id}/locations` saves synchronously and returns saved data. Geofence evaluation runs on `geofenceExecutor`.
+- For decoded tracker fixes, `GpsIngestionService` retries a rejected geofence submission without saving the location again. Its in-memory queue holds up to 1,000 locations. A scheduled task tries up to 100 each run, with a default one-second delay. A full queue logs an error. A restart loses pending retries.
+
+**Exercise.** Is every geofence failure retried? The retry handles executor rejection during submission. An exception inside an already running check follows the geofencing service's error handling.
 
 Quiz:
 
@@ -3695,6 +3729,7 @@ FiruApp examples:
 
 - `List<LocationDTO>` for routes.
 - `Cache<String, CachedPetLookup>` for terminal ID cache.
+- `Map<String, Deque<QueuedGpsLocation>>` for per-terminal queues, guarded by `locationQueueLock`.
 - `Set<String>` for allowed image MIME types.
 
 Exercise:
@@ -3769,7 +3804,7 @@ ABCD:
    - C. A set of unique MIME types.
    - D. A single pet owner.
 
-10. Which collection best matches `Set<User> volunteers = new HashSet<>();` in `SearchGroup`?
+10. Which collection would keep distinct volunteer IDs while processing a group in memory?
     - A. `List`, because volunteers must be stored by index only.
     - B. `Map`, because each volunteer must be stored with a string key.
     - C. `Set`, because the same volunteer should not appear twice.
@@ -3818,7 +3853,7 @@ ABCD:
     - D. It converts positions to JSON automatically.
 
 18. Why does current FiruApp load group membership through `VolunteerRepository` instead of `searchGroup.getVolunteers()`?
-    - A. Check for null and use an empty collection when missing.
+    - A. The `Volunteer` row stores membership, including active and revoked status.
     - B. Convert it to a `String`.
     - C. Save it to the database.
     - D. Change it to `Map.of()`.
@@ -3859,7 +3894,7 @@ Simple concept:
 
 An algorithm is a step-by-step solution.
 
-FiruApp example: weekly pet distance.
+`PetWalkDistanceService` calculates weekly distance from `DogWalkPosition` rows. A direct walk's collar route comes from `Location`, so its points alone do not add distance to this report.
 
 Algorithm:
 
@@ -4045,7 +4080,7 @@ FiruApp bounded contexts:
 - Walker Marketplace
 - Search Groups
 - Notifications
-- Transit Tracking
+- Direct Walks
 
 Domain words:
 
@@ -4065,7 +4100,7 @@ Possible answer:
 
 A dog walk should not accept positions after it is completed.
 
-FiruApp already enforces this in `addWalkPosition(...)` by checking `dogWalk.getStatus() == IN_PROGRESS`.
+`WalkerMarketplaceService.addWalkPosition(...)` locks the associated request and requires both the request and the walk to be `IN_PROGRESS`. Completion and cancellation also update both records.
 
 ## 32. Hexagonal Architecture
 
@@ -4103,13 +4138,11 @@ Simple concept:
 
 Services communicate through events instead of direct calls.
 
-FiruApp hints:
+Follow a group membership change in `VolunteerService`. A successful new join publishes `VolunteerJoinedGroupEvent`. An already active member retrying the join leaves membership unchanged and publishes no second event.
 
-- `GpsKafkaProducer`
-- `GpsKafkaConsumer`
-- GPS ingestion is naturally event-driven.
+`VolunteerNotificationService` handles group events after commit on `notificationExecutor`. Each listener opens a new read-only transaction with `REQUIRES_NEW` to load committed data. A rollback prevents the after-commit listener from running.
 
-Example event:
+For a design exercise, imagine publishing a location event like the one below. The current GPS path uses `GpsIngestionService` directly. The Kafka listener in `GpsKafkaConsumer` is commented out.
 
 ```json
 {
@@ -4196,7 +4229,7 @@ Current TTL configuration:
 gps:
   cache:
     pet-by-terminal-id:
-      maximum-size: 10000
+      maximum-size: 100000
       known-ttl: PT24H
       unknown-ttl: PT1M
 ```
@@ -4205,7 +4238,8 @@ Strategy:
 
 - Known terminal IDs are cached for 24 hours by default because a terminal ID usually belongs to the same physical GPS device for a long time.
 - Unknown terminal IDs are cached for only 1 minute because a tracker may start sending data before the pet/device registration is completed.
-- Pet create/update/delete paths still manually invalidate the terminal ID cache, so normal application changes do not need to wait for TTL expiry.
+- Startup loads terminal mappings into the cache. Concurrent asynchronous lookups for one missing ID share an in-flight future.
+- Pet create, update and delete paths invalidate terminal mappings. When transaction synchronization is active, the service invalidates again after commit and requests a refresh.
 
 Why Caffeine is better than a raw `ConcurrentHashMap` here:
 
@@ -4474,9 +4508,19 @@ Types:
 
 FiruApp examples:
 
-- `GpsMessageHandlerTest`
-- `V41ProtocolDecoderTest`
-- `LocationServiceTest`
+| Topic | Tests to read | What to look for |
+| --- | --- | --- |
+| Decoding and time | `GpsMessageHandlerTest`, `V41ProtocolDecoderTest`, `LocationServiceTest` | Protocol handling and conversion to the application's time zone. |
+| GPS | `GpsIngestionOrderTest`, `GpsGeofenceRetryTest` | Both delivery modes preserve order. A saturated geofence executor can recover after a fix is saved. |
+| Walks | `PetWalkIntegrationTest`, `WalkConfirmationIntegrationTest`, `WalkPetAccessServiceTest` | Two simultaneous starts return the same direct walk. Expiration, cancellation and completion restrict collar access. |
+| Geofences | `GeofenceActivationTest` | Repeated updates preserve geometry. Missing state and mismatched pets fail. |
+| Groups | `VolunteerServiceTest`, `SearchGroupChatServiceTest`, `GroupDeletionGuardTest` | Membership changes, page boundaries, closed chat and deletion conflicts. |
+
+Run the dashboard tests with Node. They exercise late responses after a session change and updates that cross a chat page boundary.
+
+```bash
+node --test src/test/js/search-groups.test.cjs src/test/js/walk-pet.test.cjs
+```
 
 Unit test example:
 
@@ -4539,7 +4583,7 @@ neighborhood == null
 
 ## 47. Calling FiruApp APIs
 
-Login:
+Use a local test account with a verified email. Replace the example credentials, `TOKEN` and numeric IDs with your own. Choose a test pet without an active walk.
 
 ```bash
 curl -X POST http://localhost:8080/api/auth/login \
@@ -4554,7 +4598,7 @@ curl http://localhost:8080/api/pets \
   -H "Authorization: Bearer TOKEN"
 ```
 
-Create location:
+Create a manual location as the owner. Omitting `timestamp` uses server time. Manual points are excluded from collar routes.
 
 ```bash
 curl -X POST http://localhost:8080/api/pets/1/locations \
@@ -4563,24 +4607,54 @@ curl -X POST http://localhost:8080/api/pets/1/locations \
   -d '{
     "latitude": 6.2442,
     "longitude": -75.5812,
-    "batteryPercent": 82,
-    "timestamp": "2026-10-06T12:00:00Z"
+    "batteryPercent": 82
   }'
 ```
 
-Route range:
+Read today's route using UTC bounds within the plan window.
 
 ```bash
-curl "http://localhost:8080/api/pets/1/route/range?from=2026-10-06T12:00:00Z&to=2026-10-06T15:00:00Z" \
+curl "http://localhost:8080/api/pets/1/route/range?from=$(date -u +%F)T00:00:00Z&to=$(date -u +%FT%TZ)" \
   -H "Authorization: Bearer TOKEN"
 ```
 
-Weekly distance:
+Read the current week's distance from marketplace positions.
 
 ```bash
-curl "http://localhost:8080/api/pets/1/walk-distance/week?weekStart=2026-10-05" \
+curl http://localhost:8080/api/pets/1/walk-distance/week \
   -H "Authorization: Bearer TOKEN"
 ```
+
+### Trace a direct walk
+
+Start a walk and read its current state. A repeated start during the session returns the same `walkId`.
+
+```bash
+curl -X POST http://localhost:8080/api/pets/1/walks/start -H "Authorization: Bearer TOKEN"
+curl http://localhost:8080/api/pets/1/walks/current -H "Authorization: Bearer TOKEN"
+```
+
+Confirm that `directWalk` and `canFinish` are true, then replace `42` with the returned `walkId`. A route can have an empty `points` array until a collar reports a fix.
+
+```bash
+curl http://localhost:8080/api/pets/1/walks/42/route -H "Authorization: Bearer TOKEN"
+curl -X POST http://localhost:8080/api/pets/1/walks/42/finish -H "Authorization: Bearer TOKEN"
+curl http://localhost:8080/api/pets/1/walks/history -H "Authorization: Bearer TOKEN"
+```
+
+The finish response describes the current state, so `walkId` is normally null. History contains the completed session. The three walk reads send `Cache-Control: no-store`.
+
+### Check geofence state
+
+As the owner or an admin, use the pet ID and an existing geofence ID to set the desired state. A missing or null `enabled` value returns 400.
+
+```bash
+curl -X PUT http://localhost:8080/api/geofences/1/2/enabled \
+  -H "Authorization: Bearer TOKEN" -H "Content-Type: application/json" \
+  -d '{"enabled":true}'
+```
+
+New zones default to enabled. Disabled zones retain their shape and count toward the plan limit. A point is outside only when at least one zone is enabled and none of the enabled zones contains it. Disabling all zones suspends boundary alerts.
 
 ---
 
@@ -4642,7 +4716,7 @@ curl "http://localhost:8080/api/pets/1/walk-distance/week?weekStart=2026-10-05" 
    - C. A set of unique MIME types.
    - D. A single pet owner.
 
-10. Which collection best matches `Set<User> volunteers = new HashSet<>();` in `SearchGroup`?
+10. Which collection would keep distinct volunteer IDs while processing a group in memory?
     - A. `List`, because volunteers must be stored by index only.
     - B. `Map`, because each volunteer must be stored with a string key.
     - C. `Set`, because the same volunteer should not appear twice.
@@ -4828,17 +4902,17 @@ Steps:
 4. Replace one `RuntimeException("Pet not found")`.
 5. Add a test.
 
-## Project 2: Add Idempotency To Location POST
+## Project 2: Add Idempotency To Manual Location POST
 
 Goal:
 
-Avoid duplicate GPS location saves.
+Avoid duplicate manual saves when an HTTP client retries a submission. This is a proposed extension to `LocationRequest`.
 
 API idea:
 
 ```json
 {
-  "eventId": "tracker-123-seq-999",
+  "eventId": "mobile-123-seq-999",
   "latitude": 6.2442,
   "longitude": -75.5812,
   "timestamp": "2026-10-06T12:00:00Z"
@@ -4850,8 +4924,8 @@ Steps:
 1. Add `event_id` column to `location`.
 2. Add unique index on `(pet_id, event_id)`.
 3. Add field to `LocationRequest`.
-4. Before save, check if event exists.
-5. Return existing row if duplicate.
+4. Let the database resolve concurrent inserts for the same key with `ON CONFLICT DO NOTHING`. If no row was inserted, read the existing one.
+5. Return the existing result for an identical retry. Reject a reused key with a different payload. Test concurrent submissions and verify that only the first insert schedules a geofence check.
 
 ## Project 3: Add A Batch Backfill
 
@@ -4898,7 +4972,9 @@ Before an interview or exam, be able to explain:
 - Why indexes matter.
 - How JWT auth works.
 - How authorization differs from authentication.
-- How async GPS ingestion works.
+- How async GPS ingestion preserves arrival order and handles rejected fixes.
+- How direct walks differ from marketplace walks and when each caller can read collar data.
+- Why a revoked group member can request reentry without gaining access to chat.
 - Why thread-safe collections matter.
 - What idempotency means.
 - What stateless means.

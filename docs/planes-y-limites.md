@@ -1,6 +1,6 @@
-# Planes y límites de PetTracker
+# Planes y límites de FiruApp
 
-Esta tabla describe la oferta comercial documentada. El [catálogo de requisitos](catalogo-requisitos.md#planes-y-límites) distingue los límites implementados de las diferencias pendientes, como PREMIUM compartido sin límite en el servicio, resúmenes por plan y activación del plan al registrarse. Los compromisos de soporte, precio y garantía se registran como RF-COM-001 a RF-COM-003; no acreditan facturación o suscripciones automatizadas.
+La tabla recoge la oferta comercial documentada. El [catálogo de requisitos](catalogo-requisitos.md#planes-y-límites) distingue los límites que aplica el backend de las decisiones pendientes sobre resúmenes por plan y activación al registrarse. Los compromisos de soporte, precio y garantía figuran en [RF-COM-001 a RF-COM-003](catalogo-requisitos.md#compromisos-comerciales-y-operativos). La aplicación no automatiza los cobros ni las suscripciones.
 
 | Beneficio | Basic · Inicio | Family · Familia | Premium · Plus |
 |---|---:|---:|---:|
@@ -19,4 +19,18 @@ Esta tabla describe la oferta comercial documentada. El [catálogo de requisitos
 | Sesión personal de configuración | — | — | Una sesión de 15 minutos |
 | Garantía del equipo | 1 año | 1 año | 1 año |
 
-Los nombres de producto del código son `BASIC`, `FAMILY` y `PREMIUM`. El código limita los grupos creados por cuenta (1/3/5); cerrar un grupo no libera cupo, porque el conteo incluye todos los estados. Las personas autorizadas y las zonas seguras se limitan por mascota. En el código, PREMIUM y ADMIN no tienen límite de personas autorizadas, aunque la oferta comercial indica “20 o más”; confirmar el valor comercial final. Los administradores no están sujetos a los demás límites.
+## Cómo aplica los límites el backend
+
+[PlanPolicy](../src/main/java/com/example/pettracker/service/PlanPolicy.java) define los valores de `BASIC`, `FAMILY` y `PREMIUM`. Los administradores están exentos de los topes de plan. Los permisos sobre cada recurso se comprueban por separado.
+
+- **Zonas seguras.** El límite de 3, 5 o 10 por mascota incluye círculos y polígonos, incluso los desactivados. Para liberar un cupo hay que eliminar una zona. Si no queda ninguna habilitada, se suspenden las alertas de salida. [Geocercas y alertas](catalogo-requisitos.md#geocercas-y-alertas)
+- **Grupos.** El límite de 1, 3 o 5 se cuenta por creador e incluye los grupos cerrados.
+- **Personas autorizadas.** El límite de acceso permanente es de 5 o 10 por mascota en BASIC y FAMILY. Aunque `PlanPolicy` indica 20 para PREMIUM, [PetAccessService](../src/main/java/com/example/pettracker/service/PetAccessService.java) permite compartir sin tope en PREMIUM y ADMIN.
+- **Invitaciones temporales.** El dueño necesita FAMILY o PREMIUM para invitar a un cuidador. Solo PREMIUM permite horarios recurrentes. La invitación debe aceptarse y estar vigente. [Acceso temporal](catalogo-requisitos.md#acceso-temporal-para-cuidadores)
+- **Historial y descargas.** Los 30, 90 o 365 días también se aplican al inicio de cada paseo directo finalizado. Se usa el plan de quien consulta y se exige permiso de historial. La exportación del historial de ubicaciones en CSV o PDF requiere PREMIUM o ADMIN y permiso de historial.
+
+## Acceso durante un paseo
+
+El dueño puede iniciar un [paseo directo](catalogo-requisitos.md#paseos-directos-por-mascota) en cualquier plan. Un cuidador con invitación vigente también puede iniciarlo. Poder iniciar o finalizar el paseo no concede por sí solo permiso para ver los puntos del collar.
+
+En un [paseo reservado](catalogo-requisitos.md#ejecución-de-paseos), la confirmación del dueño permite al paseador asignado consultar la ficha durante el intervalo autorizado. Esta consulta es independiente del plan y de las invitaciones temporales. Solo muestra la última posición del collar dentro de ese intervalo, sin acceso al historial por la reserva.

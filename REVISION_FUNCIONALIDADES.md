@@ -44,6 +44,7 @@ Los requisitos de cada etapa están en el [catálogo de requisitos funcionales](
 #### Acceso compartido y temporal
 
 - [ ] Acceso temporal y compartición de mascotas
+- [ ] Invitación con enlace público, aceptación, franjas recurrentes y efecto de la revocación durante un paseo directo
 
 #### Dispositivos GPS e ingestión
 
@@ -60,7 +61,7 @@ Los requisitos de cada etapa están en el [catálogo de requisitos funcionales](
 
 #### Geocercas y alertas
 
-- [ ] Creación, consulta y actualización de geocercas
+- [ ] Creación, consulta, activación, desactivación y eliminación de geocercas. Verificar la cuota con zonas desactivadas.
 - [x] Reintento de evaluación por saturación tras guardar GPS, con ACK positivo y una sola escritura.
 
 #### Grupos de búsqueda
@@ -79,11 +80,13 @@ Los requisitos de cada etapa están en el [catálogo de requisitos funcionales](
 #### Paseadores y paseos
 
 - [ ] Marketplace de paseadores: perfiles, postulaciones y aprobación
-- [ ] Solicitudes de paseo, cotizaciones, mensajes, posiciones y finalización
+- [ ] Solicitudes de paseo, cotizaciones, mensajes, confirmación del dueño, posiciones, cancelación y finalización
+- [ ] Ficha y última ubicación del collar para el paseador asignado dentro del horario autorizado
+- [ ] Paseos directos del dueño o cuidador temporal, inicio simultáneo con una reserva, ruta e historial
 
 #### Notificaciones
 
-- [ ] Notificaciones: correo, SMS, WhatsApp y WebSocket
+- [ ] Entrega por SMTP o Gmail API, SMS, WhatsApp y WebSocket
 - [x] Eventos de grupos y alertas a sus miembros — arranque, destinatarios, deduplicación y resumen para teléfono cubiertos por pruebas. Falta comprobar la entrega con proveedores.
 
 #### Administración y panel
@@ -94,6 +97,7 @@ Los requisitos de cada etapa están en el [catálogo de requisitos funcionales](
 #### Datos de demostración
 
 - [ ] Preparación de cuentas, mascotas y simulación GPS de demostración
+- [ ] Simulación de salida con todas las zonas desactivadas y tras reactivar una de ellas
 
 ### Detalle por revisión
 
@@ -156,7 +160,7 @@ Un estado de grupo puede servir para cerrar o archivar una coordinación cuando 
 - Los eventos de creación, unión, alta y reingreso usan listeners asíncronos `AFTER_COMMIT` con `REQUIRES_NEW`. El registro de estos listeners se comprobó con Spring. El aviso de unión se dirige al dueño y la solicitud al creador. La decisión se envía al solicitante.
 - Al marcar una mascota como perdida se genera el aviso de pérdida del dueño. Las alertas de pérdida y geocerca dirigidas a grupos activos se agrupan por usuario con membresía activa. Cuando el texto con los nombres de grupos excede 640 unidades UTF-16, se usa un resumen para el canal telefónico y se conserva el detalle en el correo.
 
-### Validación ejecutada
+### Validación de grupos del 28 de noviembre de 2026
 
 - [x] Suite completa de Gradle con PostgreSQL/PostGIS desechable. Pasaron 191 pruebas. La integración HTTP cubrió creación de grupo público, unión inicial, expulsión, cambio a privado, opciones de reingreso, reintento, denegación del intento de aprobación por otro usuario y aprobación por el creador. También comprobó la paginación del chat. [PettrackerApplicationTests.java](src/test/java/com/example/pettracker/PettrackerApplicationTests.java)
 - [x] Pruebas de servicio/controlador de la cuota, entradas inválidas, membresía, grupo cerrado, registro de listeners, deduplicación de alertas y errores de borrado. [VolunteerServiceTest.java](src/test/java/com/example/pettracker/service/VolunteerServiceTest.java), [SearchGroupControllerTest.java](src/test/java/com/example/pettracker/controller/SearchGroupControllerTest.java), [SearchGroupChatServiceTest.java](src/test/java/com/example/pettracker/service/SearchGroupChatServiceTest.java), [VolunteerNotificationServiceTest.java](src/test/java/com/example/pettracker/service/VolunteerNotificationServiceTest.java), [GroupDeletionGuardTest.java](src/test/java/com/example/pettracker/service/GroupDeletionGuardTest.java)
@@ -167,7 +171,7 @@ Un estado de grupo puede servir para cerrar o archivar una coordinación cuando 
 
 - [ ] Validar el navegador con sesiones de dueño, administrador y voluntario. Incluir creación para mascotas en ambos estados, permiso de administrador para mascotas ajenas, alta por ID, salida y revocación, reapertura, historial cerrado y decisiones de reingreso.
 - [ ] Medir concurrencia real con transacciones independientes. Probar dos altas simultáneas, solicitudes duplicadas, cierre concurrente con un envío y el límite de creación con varias solicitudes.
-- [ ] Comprobar entregas con SMTP, SMS y WhatsApp configurados. Evaluar recuperación ante fallos de proveedor o del proceso. Los avisos actuales son asíncronos y carecen de reintento persistente.
+- [ ] Comprobar entregas con SMTP, Gmail API, SMS y WhatsApp configurados. Evaluar recuperación ante fallos de proveedor o del proceso. Los avisos actuales son asíncronos y carecen de reintento persistente.
 - [ ] Definir consentimiento/invitación para grupos privados, reglas de reintento tras rechazo y consulta del resultado por el solicitante dentro de la aplicación.
 - [ ] Alinear descubrimiento, gestión y lista de miembros para un dueño sin membresía cuando un administrador creó el grupo. Revisar la acción de retirar que puede mostrarse para la fila del creador en ese caso.
 - [ ] Definir la visibilidad del contacto del líder y del enlace de WhatsApp para usuarios externos, incluidos los datos de contacto guardados antes de este cambio.
@@ -175,7 +179,7 @@ Un estado de grupo puede servir para cerrar o archivar una coordinación cuando 
 
 ### Proyecto separado
 
-- [ ] Servicio Transit (`../transit`): revisión separada pendiente. Su README indica que no heredó autenticación FiruApp y que las notificaciones solo se registran en logs.
+- [ ] Revisar la autenticación y los canales de notificación de [Transit](../transit/README.md) en su propio proyecto.
 
 ## Revisión: ingesta GPS
 
@@ -221,6 +225,34 @@ Un estado de grupo puede servir para cerrar o archivar una coordinación cuando 
 - [ ] Error de base de datos y apagado con cola ocupada; comprobar drenaje dentro del timeout y contabilización de lo no guardado.
 - [ ] Fix V41 inválido, fuera de rango, duplicado, atrasado y fuera de orden; confirmar que no se guarda ni dispara geocerca.
 - [ ] Ejecución de carga con perfiles de terminal y configuración de producción.
+
+## Cambios en paseos, geocercas y correo
+
+El cambio `5687f43` afecta a los siguientes recorridos. Esta sección registra las dependencias observadas en el código. El [plan de revisión](docs/plan-revision-codigo.md#casos-de-regresión-de-paseos-geocercas-y-correo) identifica las pruebas existentes y los escenarios pendientes.
+
+### Paseos directos y reservas
+
+| Flujo | Regla y dependencias |
+| --- | --- |
+| Paseo directo | [PetWalkService](src/main/java/com/example/pettracker/service/PetWalkService.java) atiende `/api/pets/{petId}/walks`. El dueño o cuidador temporal con acceso vigente puede consultar el estado e iniciar un paseo. El dueño puede finalizarlo y el cuidador puede hacerlo si lo inició y conserva acceso. La respuesta al cierre indica si queda un paseo en curso. |
+| Inicio simultáneo | Ambos flujos bloquean la fila de la mascota cuando existe. Ante un paseo en curso, el inicio directo devuelve su estado, incluso si corresponde a una reserva. El inicio de otra reserva devuelve 409. Reintentar la misma reserva en curso devuelve el paseo existente. El índice único parcial de [schema.sql](src/main/resources/schema.sql) cubre solo los paseos directos en curso. |
+| Ruta e historial | La ruta directa usa `location.tracker_recorded` y el intervalo del paseo. El acceso temporal a ubicación sin historial restringe los puntos en vivo a la franja aceptada y vigente. El historial y las rutas completadas requieren permiso de historial y aplican el plan del lector. El mapa del marketplace y la distancia semanal usan `dog_walk_positions`. |
+| Reserva | [WalkerMarketplaceService](src/main/java/com/example/pettracker/service/WalkerMarketplaceService.java) bloquea la solicitud para cotizar, decidir e iniciar. Solo el dueño confirma. El inicio exige `ACCEPTED`. Enviar posiciones exige solicitud y paseo en curso. Cancelar o completar actualiza ambos registros cuando hay un paseo en curso. |
+| Ficha del perro | [WalkPetAccessService](src/main/java/com/example/pettracker/service/WalkPetAccessService.java) limita `GET /api/walk-requests/{id}/pet` al paseador asignado. Exige confirmación expresa y ambos registros en curso. La posición debe provenir del collar durante el intervalo autorizado. Fuera de ese intervalo la API devuelve 403. |
+
+En `dog_walks`, el campo `started_by_id` identifica quién inició un paseo directo. Las columnas `walk_request_id` y `walker_profile_id` admiten valores nulos. En `walk_requests` la migración añade `owner_confirmed_at` sin inferir una confirmación para las reservas antiguas. Conviene probar por separado esas reservas, ya que el inicio comprueba el estado y la ficha exige además la fecha de confirmación.
+
+### Geocercas y correo
+
+- [GeofencingService](src/main/java/com/example/pettracker/service/GeofencingService.java) permite al dueño o administrador fijar `geofence.enabled` con `PUT /api/geofences/{petId}/{geofenceId}/enabled`. La migración habilita las zonas existentes por defecto. El listado y la cuota incluyen todas las zonas. Las alertas solo consideran las activas. Si todas están desactivadas, `DemoGpsSimulator` omite la salida simulada.
+- `NotificationService` usa SMTP por defecto. Con `NOTIFICATIONS_EMAIL_PROVIDER=gmail-api`, [GmailApiMailSender](src/main/java/com/example/pettracker/service/GmailApiMailSender.java) comprueba al arrancar el formato del remitente y la presencia de las credenciales. Un 401 al enviar invalida el token para el siguiente envío. El mensaje fallido no se reenvía por SMTP.
+- `TemporaryPetAccessService` compone el enlace de invitación con `APP_VERIFICATION_BASE_URL`, la misma base pública de verificación de cuentas. Verificar que el enlace que recibe el cuidador apunta al entorno correcto.
+
+### Pruebas de paseos, geocercas y correo
+
+En `5687f43` pasaron 40 pruebas con Java 21 y Gradle en modo local. Se ejecutaron `WalkPetAccessServiceTest` (22), `GeofenceActivationTest` (4), `DemoGpsSimulatorTest` (8) y `GmailApiMailSenderTest` (6). La prueba de Gmail usa un servidor HTTP local. Esta ejecución no incluyó `PetWalkIntegrationTest` ni `WalkConfirmationIntegrationTest` con PostgreSQL/PostGIS, ni envíos reales. El [README](README.md#start-firuapp) incluye los comandos para repetir las pruebas.
+
+Pasaron las 10 pruebas de `node --test src/test/js/*.test.cjs` sobre `5687f43`. Las siete de grupos se complementan con tres de [walk-pet.test.cjs](src/test/js/walk-pet.test.cjs) que cubren el descarte de respuestas tras cambiar de solicitud o sesión y el borrado de la ficha al vencer el acceso. Queda la comprobación en navegador con sesiones separadas.
 
 ## Métodos revisados del flujo de grupos
 
@@ -344,10 +376,10 @@ Los cinco listeners `AFTER_COMMIT` usan transacciones de lectura `REQUIRES_NEW`.
 | Mascotas y rastreadores | Pendiente | — | — | — |
 | Acceso temporal | Pendiente | — | — | — |
 | GPS y ubicaciones | Ingesta y fechas verificadas en pruebas | FIFO por terminal, ACK tras persistencia y fecha manual sin efecto sobre el collar | Listener, servicio de ingesta, caché, ejecutores, origen de ubicación y reintento de geocerca | Medir carga, apagado, hardware y coordinación entre instancias. |
-| Geocercas y alertas | Pendiente | — | — | — |
+| Geocercas y alertas | Revisión pendiente | — | `GeofencingService`, `GeofenceRepository`, `geofence.enabled` y simulador | Comprobar cuota, reactivación y alertas con varias zonas. |
 | Comunidad de búsqueda | Revisada con validación parcial | Conservar grupos, membresías, reingreso por solicitud, moderación e historial de chat | `SearchGroupController`, `VolunteerService`, `SearchGroupChatService`, repositorios, esquema y panel web | Pruebas HTTP y PostgreSQL ejecutadas. Quedan validación manual por rol, concurrencia independiente y decisiones de invitación/visibilidad |
-| Marketplace y paseos | Pendiente | — | — | — |
-| Notificaciones | Revisión parcial de grupos | Conservar eventos de membresía después del commit y avisos de alertas de mascota agrupados por destinatario | `VolunteerNotificationService`, `LostPetNotificationService`, `NotificationService` y `notificationExecutor` | Arranque, selección de destinatarios y límite del mensaje telefónico probados. Quedan entrega con proveedores y política de reintento |
+| Marketplace y paseos | Revisión pendiente | — | `WalkerMarketplaceService`, `WalkPetAccessService`, `PetWalkService`, permisos temporales y registros del collar | Comprobar concurrencia entre flujos, reservas antiguas y revocación de permisos. |
+| Notificaciones | Revisión parcial de grupos | Conservar eventos de membresía después del commit y avisos de alertas de mascota agrupados por destinatario | `VolunteerNotificationService`, `LostPetNotificationService`, `NotificationService`, `notificationExecutor` y proveedor de correo seleccionado | Arranque, selección de destinatarios y límite del mensaje telefónico probados. Quedan entrega con proveedores y política de reintento. |
 | Métricas y administración | Pendiente | — | — | — |
 | Transit (proyecto separado) | Pendiente | — | — | — |
 

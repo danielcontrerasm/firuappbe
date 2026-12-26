@@ -2,7 +2,7 @@
 
 FiruApp is a pet-care platform that combines GPS pet tracking, geofencing, lost-pet coordination, and a dog-walking marketplace. This repository contains the FiruApp Spring Boot backend, its browser dashboard, GPS device listener, notification integrations, and pet-care features. Transit tracking was extracted into the sibling [`transit`](../transit/README.md) Spring Boot project.
 
-The project is still evolving. This README documents the functionality that exists in the codebase today and identifies the pieces that are planned but not implemented.
+See the [API surface](#api-surface) for HTTP routes, [local development](#local-development) for setup, or [related documentation](#related-documentation) for design, requirements, and review notes.
 
 ## Technology stack
 
@@ -16,7 +16,7 @@ The project is still evolving. This README documents the functionality that exis
 | Device ingestion | Netty TCP, V41/JT/T 808, ASCII bracket, and Topin decoders |
 | Real-time | Spring WebSocket with STOMP/SockJS and an in-memory broker |
 | Async work | Spring `@Async`, scheduled jobs, bounded executors, Caffeine caches |
-| Notifications | Spring Mail/SMTP, Twilio SMS and optional WhatsApp |
+| Notifications | Spring Mail/SMTP or Gmail API over HTTPS, Twilio SMS and optional WhatsApp |
 | Browser UI | HTML, CSS, vanilla JavaScript, Leaflet, switchable FiruApp theme |
 | Delivery | Docker, Railway, Docker Compose for local PostGIS/Redis |
 
@@ -26,16 +26,17 @@ Spring Kafka is included as an optional/scaffolded ingestion path, but the defau
 
 | Area | Current functionality | Main users |
 | --- | --- | --- |
-| Accounts | Registration, login, BCrypt password hashing, JWT sessions, role-based access | Owners, walkers, admins |
+| Accounts | Registration, email verification and resend, login, BCrypt password hashing, JWT sessions, role-based access | Owners, walkers, admins |
 | Plans and limits | BASIC, FAMILY, and PREMIUM; limits for history, sharing, geofences, and groups | Owners, admins |
 | Pet profiles | Pet CRUD, tracker/IMEI binding, profile images, active/lost/found status | Owners, admins |
 | Pet sharing | Permanent sharing and temporary access with time and data permissions | Owners, caregivers, admins |
 | GPS devices | JT/T 808 and V41 decoding, ASCII bracket frames, Topin frames, device acknowledgements, terminal admission | Devices, admins |
 | Pet tracking | Latest location, history, bounded routes, date-range routes, neighborhood lookup, weekly walking distance | Owners, admins |
-| Geofences | Circular and polygon boundaries, immediate latest-location check, boundary alerts | Owners, admins |
+| Geofences | Multiple circles and polygons, per-zone enable/disable, immediate check on creation, boundary alerts | Owners, admins |
 | Lost-pet community | Search groups, volunteer membership, lost-pet wall, redacted public group details | Owners, volunteers, admins |
 | Search group chat | Message history and posting for users with chat access | Owners, volunteers, admins |
-| Walker marketplace | Public walker wall, applications, approval, request, quote, decision, chat, active walk, GPS positions, completion | Owners, walkers, admins |
+| Direct pet walks | Start and finish a walk without booking a walker, view live collar routes and completed walks | Owners, temporary caregivers, authorized viewers |
+| Walker marketplace | Public walker wall, applications, approval, request, quote, decision, chat, confirmed pet access, walker positions, completion | Owners, walkers, admins |
 | Notifications | In-app WebSocket alerts, email, SMS, optional WhatsApp | Owners, volunteers |
 | Operations | HTTP, database, Hikari pool, and GPS ingestion metrics | Admins |
 | Demo data | Demo owner and walker accounts, synthetic pets and routes, and optional GPS simulation | Owners, walkers, admins |
@@ -43,20 +44,21 @@ Spring Kafka is included as an optional/scaffolded ingestion path, but the defau
 
 ### Current FiruApp dashboard
 
-The backend serves a responsive Spanish-language dashboard from `src/main/resources/static`:
+The backend serves a responsive Spanish-language dashboard from `src/main/resources/static`.
 
 - FiruApp blue/white theme with a switchable classic theme; the choice is saved in `localStorage`.
 - Public approved-walker wall.
-- Owner registration and login.
+- Owner registration, verification email resend, and login.
 - Demo account shortcuts.
-- Owner panel with pet creation/listing and walk requests.
+- Owner panel with pets, sharing, temporary invitations, weekly distances, history exports, and walk requests.
+- Search groups with volunteer rosters, rejoin requests, and group chat.
 - Walker panel with received requests, quote/status controls, and active/history walks.
-- Request detail view with negotiation chat.
+- Request detail view with negotiation chat and an on-demand pet profile for the assigned walker.
 - Leaflet map for dog-walk positions and route history.
 - Admin panel with walker management and operational metrics.
 - Automatic inbox/map/alert refresh while a session is active.
 
-The static dashboard currently focuses on the marketplace workflow. Pet tracking, geofencing, and lost-pet capabilities are exposed by this application’s REST API and can also be consumed by a separate React client. Transit APIs belong to the sibling `../transit` service. A companion React frontend uses the marketplace APIs from its `/walks` route.
+Direct pet walk controls and geofence management are available through the REST API. The static dashboard uses marketplace bookings for walking and polls the inbox, selected conversation, walk map, and alerts every 15 seconds. A companion React frontend uses the marketplace APIs from its `/walks` route.
 
 ## Architecture
 
@@ -76,7 +78,7 @@ flowchart TB
     Services[Domain services]
     Async[Async executors]
     DB[(PostgreSQL + PostGIS)]
-    Mail[SMTP email]
+    Mail[SMTP or Gmail API]
     Twilio[Twilio SMS / WhatsApp]
     Geo[Nominatim geocoding]
 
@@ -122,7 +124,7 @@ flowchart LR
 
 | Module/package | Responsibility |
 | --- | --- |
-| `controller` | Authentication, pets, alerts, geofences, lost-pet groups, walker marketplace, admin metrics |
+| `controller` | Authentication, pets, alerts, geofences, lost-pet groups, direct pet walks, walker marketplace, admin metrics |
 | `service` | Domain rules, access checks, location persistence, notifications, marketplace workflow, caching, demo data |
 | `repository` | JPA persistence for core pet, community, and marketplace entities |
 | `entity` | Users, pets, locations, geofences, alerts, search groups, walkers, requests, messages, and walks |
@@ -135,21 +137,21 @@ flowchart LR
 
 ### Authentication and authorization
 
-1. `POST /api/auth/register` creates an unverified `USER` account with a BCrypt password hash and attempts to send a 24-hour email confirmation link. Its response includes `emailSent` and a clear message; if SMTP fails, the account remains created and the user can request a replacement with `POST /api/auth/resend-verification`. `GET /api/auth/verify-email?token=...` confirms the address; login is unavailable until confirmation.
+1. `POST /api/auth/register` creates an unverified `USER` account with a BCrypt password hash and attempts to send a 24-hour email confirmation link. If the configured provider fails, the account remains unverified and the response reports `emailSent: false`. `POST /api/auth/resend-verification` replaces the previous token. Open `GET /api/auth/verify-email?token=...` to confirm the address before login.
 2. `POST /api/auth/login` validates the credentials and returns a JWT.
 3. The browser stores the token and sends it as `Authorization: Bearer <token>`.
 4. `JwtAuthFilter` restores the authenticated principal for each protected request.
-5. Service-level ownership checks restrict users to their own pets, routes, geofences, requests, walks, and private groups.
+5. Each service checks the caller's role, ownership, membership, or active permission for the requested action.
 
 Roles:
 
 - `USER`: pet owner, tracker, geofence, lost-pet, and marketplace consumer capabilities.
 - `WALKER`: receive and answer walk requests, chat, start walks, send positions, and complete walks.
-- `ADMIN`: walker administration, metrics, and full owner scope. Transit is a separate service and does not inherit FiruApp authentication.
+- `ADMIN`: walker and plan administration, metrics, and broad read access. Owner confirmation and the assigned walker's pet profile have separate checks.
 
 ### Plans and limits
 
-The account plan controls history windows and limits for sharing, geofences, and search groups. See [plans and limits](docs/catalogo-requisitos.md#planes-y-límites).
+The account plan controls history windows and limits for sharing, geofences, and search groups. See [commercial plans and enforced limits](docs/planes-y-limites.md) and [plan requirements](docs/catalogo-requisitos.md#planes-y-límites).
 
 ### Pet profiles and tracker setup
 
@@ -178,9 +180,11 @@ sequenceDiagram
     Decoder-->>TCP: Coordinates, terminal, time, battery
     TCP->>Ingest: Validate terminal and enqueue update
     Ingest->>DB: Persist location
-    Ingest->>Geo: Evaluate boundary
-    Geo->>DB: Create alert when outside
-    Geo->>Notify: WebSocket/email/SMS/WhatsApp alert
+    Ingest->>Geo: Schedule evaluation after persistence
+    opt Enabled zones exist and fix is outside all of them
+        Geo->>DB: Create boundary alert
+        Geo->>Notify: Notify owner and group members
+    end
 ```
 
 #### Locations, routes, and reports
@@ -195,10 +199,10 @@ Authorized users can view the latest location and query history and routes. Hist
 
 #### Geofences and alerts
 
-- An owner creates one circle or polygon geofence per pet.
-- The latest location is checked immediately when a new geofence is saved.
-- Subsequent locations are evaluated asynchronously.
-- Out-of-zone events create an `Alert`, notify the owner, publish a real-time alert, and notify active lost-pet volunteers.
+- Owners and admins can create circles and polygons. BASIC, FAMILY, and PREMIUM allow 3, 5, and 10 saved zones per pet respectively. Disabled zones still count toward the limit.
+- New zones start enabled. Creation checks the latest available location immediately. Enabling or disabling a zone changes future checks without replaying the last location.
+- Subsequent updates are evaluated asynchronously. A location is safe inside **any** enabled zone. If all zones are disabled or none exist, boundary alerts stop.
+- A fix outside every enabled zone triggers a boundary alert and notifications for the owner and active search group members.
 
 #### Lost pets and search groups
 
@@ -210,6 +214,12 @@ The steps to create a group, manage membership, and resolve rejoin requests are 
 ### Search group chat
 
 Users with chat access can read message history. Sending messages requires an active group. See [group chat requirements](docs/catalogo-requisitos.md#chat-de-búsqueda).
+
+### Direct pet walks
+
+The pet owner or a caregiver with an accepted, currently active temporary invitation can start a walk without a marketplace request. Permanent sharing or an admin role alone does not grant control. Only the owner or the person who started the direct walk can finish it, and a caregiver must still have access. If a caregiver's access expires, the owner can still finish it.
+
+Use the [direct walk endpoints](#direct-walk-api) to get the current state, start or finish a walk, and read its route. Starting again while a walk is active returns that walk, including a marketplace walk. Check `directWalk` and `canFinish` before offering a finish action.
 
 ### Dog-walk marketplace flow
 
@@ -224,20 +234,32 @@ sequenceDiagram
     Owner->>API: Create walk request
     API->>Service: Validate owner, pet, and walker
     Service->>DB: Save PENDING request
-    Walker->>API: Quote / negotiate / reject
+    Walker->>API: Quote a price
     API->>Service: Update request
-    Owner->>API: Accept, reject, or cancel
+    Owner->>API: Accept proposal
+    API->>Service: Confirm as request owner
+    Service->>DB: Record ownerConfirmedAt and ACCEPTED
     Walker->>API: Start accepted walk
-    Service->>DB: Create DogWalk
-    Walker->>API: Send positions
+    API->>Service: Start booking
+    Service->>DB: Create DogWalk and mark both IN_PROGRESS
+    opt Confirmed booking with a pet during the access window
+        Walker->>API: Read pet profile and latest collar fix
+    end
+    Walker->>API: Send position
+    API->>Service: Validate active booking
     Service->>DB: Save DogWalkPosition
     Walker->>API: Complete walk
-    Service->>DB: Mark walk completed
+    API->>Service: Complete booking
+    Service->>DB: Mark walk and request COMPLETED
 ```
 
-The request includes the pet, requested start time, duration, service address, notes, owner budget, and walker quote. Owners and walkers can chat inside a request. Walk positions are rendered as a Leaflet polyline, and the walker can submit browser geolocation while the walk is `IN_PROGRESS`.
+A request identifies an approved, active walker and can include the owner's pet, start time, duration, address, notes, and budget. If provided, `durationMinutes` must be positive. It defaults to 60 for a booking with a pet. The walker can quote (`NEGOTIATING`) or reject (`REJECTED`). Only the request owner can confirm with `PUT /api/walk-requests/{id}/decision` and `{"status":"ACCEPTED"}`. Repeating confirmation preserves `ownerConfirmedAt`. Older accepted requests without that timestamp need confirmation before starting to enable pet access.
 
-Confirming a booking with a pet authorizes the assigned walker to open its profile from the request detail while the walk is in progress. The profile includes the latest collar position recorded during the authorized window. Access ends on cancellation, completion, or expiry of the booked duration (60 minutes by default). A scheduled walk must also be within the reserved time slot. Older bookings need an explicit owner confirmation before the walk starts to enable this access.
+Starting the same in-progress booking returns the existing walk. Starting a different booking for a pet already on a walk returns `409`. The walker can submit browser positions for the Leaflet route while the walk is in progress. Cancellation during the walk marks both the request and walk `CANCELLED`.
+
+**Walker access to the pet.** While the request and walk are both `IN_PROGRESS`, the assigned `WALKER` can open **Ver ficha del perro**. Access starts at the latest of owner confirmation, actual start, and scheduled start. It expires one booked duration after the earlier of the two starts. Without a schedule, use the actual start. For example, a 60-minute booking scheduled for 10:00 and started at 10:15 ends access at 11:00. Completion or cancellation ends it sooner.
+
+`GET /api/walk-requests/{id}/pet` returns `Cache-Control: no-store` and a profile containing `id`, `name`, `race`, `age`, `weight`, `expiresAt`, and `lastLocation`. Only the latest collar fix inside the authorized interval qualifies. Without one, `lastLocation` is null. The endpoint returns `403` outside the window or for another caller, including an admin. The dashboard clears the profile on expiry and discards late responses after a request or session change.
 
 ### Notifications
 
@@ -253,7 +275,7 @@ Try the marketplace and optional GPS simulation with the [demo accounts](#demo-a
 
 ### Transit service boundary
 
-Transit tracking runs as a separate Spring Boot application in `../transit`, at the same project level. It has its own port (8081 by default), persistence model, and deployment configuration. Its README notes that FiruApp authentication has not been carried over and notification calls are currently logged; do not assume the former `/api/transit/**` routes are served or protected by this application.
+The sibling [TransitGPS service](../transit/README.md) runs on port 8081 by default and maintains its own authentication, data model, and deployment. FiruApp has no controllers for `/api/transit/**`.
 
 ## Data model
 
@@ -264,52 +286,61 @@ erDiagram
     USERS ||--o{ SEARCH_GROUP : creates
     USERS ||--o| DOG_WALKER_PROFILE : has
     PET ||--o{ LOCATION : records
-    PET ||--o| GEOFENCE : protects
+    PET ||--o{ GEOFENCE : protects
     PET ||--o{ ALERT : produces
     PET ||--o{ SEARCH_GROUP : concerns
-    PET ||--o{ WALK_REQUEST : requested_for
-    PET ||--o{ DOG_WALK : walked
+    PET |o--o{ WALK_REQUEST : requested_for
+    PET |o--o{ DOG_WALK : walked
     DOG_WALKER_PROFILE ||--o{ WALK_REQUEST : receives
     WALK_REQUEST ||--o{ WALK_MESSAGE : contains
-    WALK_REQUEST ||--o| DOG_WALK : starts
+    WALK_REQUEST |o--o| DOG_WALK : books
+    USERS |o--o{ DOG_WALK : starts_directly
+    USERS ||--o{ DOG_WALK : owns
     DOG_WALK ||--o{ DOG_WALK_POSITION : records
     SEARCH_GROUP ||--o{ VOLUNTEER : includes
+    SEARCH_GROUP ||--o{ SEARCH_GROUP_MESSAGE : contains
+    SEARCH_GROUP ||--o{ VOLUNTEER_REJOIN_REQUEST : receives
+    PET ||--o{ PET_ACCESS : shares
+    PET ||--o{ TEMPORARY_PET_ACCESS : grants
 ```
 
 Core tables/entities:
 
-- `users`: identity, contact data, password hash, and role.
+- `users` and `email_verification_token` store identity, credentials, role, plan, verification status, and hashed verification tokens.
+- `pet_authorized_users` and `temporary_pet_access` record permanent shares and time-limited invitations.
 - `pet`: owner profile, tracker identifiers, status, and image data.
-- `location`: pet coordinates, timestamps, and battery telemetry.
-- `geofence`: circle or PostGIS polygon for a pet.
+- `location` stores coordinates, timestamps, battery telemetry, and `tracker_recorded` to identify collar fixes.
+- Each `geofence` stores one circle or PostGIS polygon and its `enabled` flag.
 - `alert`: boundary and pet events.
-- `search_group` and `volunteer`: lost-pet coordination.
+- `search_group`, `volunteer`, `volunteer_rejoin_requests`, and `search_group_messages` support lost-pet coordination.
 - `dog_walker_profiles`: walker marketplace profile and approval state.
-- `walk_requests`, `walk_messages`, `dog_walk`, and `dog_walk_positions`: negotiation and walk execution.
-- Transit tables are owned by the separate `../transit` project and are not part of this application schema.
+- `walk_requests` and `walk_messages` store booking and negotiation data. `dog_walks` holds both booked and direct walks. `dog_walk_positions` stores walker-reported positions.
+- The bootstrap script still contains legacy `transit_*` tables. The separate TransitGPS application maintains its own schema.
 
 PostGIS is used for polygon geofences and spatial operations. This schema includes indexes for owner access, tracker lookup, time-ordered routes, alerts, marketplace requests/messages, and walk positions. Transit maintains its own database schema.
 
 ## API surface
 
-All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
+The [API matrix](docs/matriz-trazabilidad-api.md) maps each HTTP operation to its requirements. All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
 
 ### Public and authentication
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/auth/register` | Register an owner account and send confirmation email |
+| `POST` | `/api/auth/register` | Register an owner account and attempt to send a confirmation email |
 | `GET` | `/api/auth/verify-email?token=...` | Verify the registration email using the one-time link |
 | `POST` | `/api/auth/resend-verification` | Request another verification email (`{"email":"..."}`) |
 | `POST` | `/api/auth/login` | Authenticate and receive a JWT |
 | `GET` | `/api/public/walkers` | List active approved walkers |
 | `POST` | `/api/walker-applications` | Submit a public walker application |
+| `GET` | `/api/temporary-access/accept?token=...` | Accept a caregiver invitation by link |
+| `POST` | `/api/temporary-access/accept?token=...` | Accept an invitation using the token parameter |
 
 ### Account and pets
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/me` | Current user and optional walker profile ID |
+| `GET` | `/api/me` | Current user, plan, and optional walker profile ID |
 | `GET` | `/api/walkers/me` | Current user's walker profile |
 | `GET` | `/api/pets` | List accessible pets; supports `page` and `size` |
 | `POST` | `/api/pets` | Create a pet as JSON or multipart with image |
@@ -323,11 +354,37 @@ All routes below are relative to the application origin. Protected routes requir
 | `GET` | `/api/pets/{id}/route` | Route from the last three hours |
 | `GET` | `/api/pets/{id}/route/range` | Route between `from` and `to` |
 | `POST` | `/api/pets/{id}/locations` | Add a manual location |
+| `GET` | `/api/pets/{id}/history/export` | Export CSV (default) or PDF with `format` and optional `from` and `to` (Premium/admin with history access) |
 | `GET` | `/api/pets/{id}/neighborhood` | Resolve the latest neighborhood |
-| `GET` | `/api/pets/{id}/walk-distance/week` | Daily walking distance for a week |
+| `GET` | `/api/pets/{id}/walk-distance/week` | Daily distance from walker positions for a week |
 | `GET` | `/api/pets/locations` | Latest locations for the current user's pets |
 
 Pet image uploads use `multipart/form-data` with a `pet` JSON part and an optional `image` file part. JPEG, PNG, WebP, and GIF are accepted. The default limit is 20 MB per file and 21 MB for the complete request; configure the limits with `SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE` and `SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE`. Oversized requests return HTTP 413.
+
+### Pet sharing and invitations
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/pets/{petId}/shares` | Share with an existing account by email |
+| `GET` | `/api/pets/{petId}/shares` | List permanent shares |
+| `DELETE` | `/api/pets/{petId}/shares/{userId}` | Revoke a permanent share |
+| `POST` | `/api/pets/{petId}/temporary-access` | Invite a caregiver for a time window with location, alerts, and history permissions |
+| `GET` | `/api/pets/{petId}/temporary-access` | List temporary invitations |
+| `DELETE` | `/api/pets/{petId}/temporary-access/{accessId}` | Revoke temporary access |
+
+### Direct walk API
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/pets/{petId}/walks/current` | Read active walk state |
+| `POST` | `/api/pets/{petId}/walks/start` | Start a direct walk or return the current walk |
+| `POST` | `/api/pets/{petId}/walks/{walkId}/finish` | Finish a direct walk and return the current state |
+| `GET` | `/api/pets/{petId}/walks/history` | List completed direct walks, newest start first |
+| `GET` | `/api/pets/{petId}/walks/{walkId}/route` | Get a live or completed direct walk with chronological collar points |
+
+Both POSTs take no body. The POST responses and `current` include `walkId`, `startedAt`, `canFinish`, and `directWalk`. With no active walk the first two fields are null and both flags are false. Repeating a finish for the same ID leaves any newer walk intact.
+
+Live routes require location permission to show points. Without it, an authorized pet viewer gets `canViewRoute: false` and an empty `points` list. With location but no history permission, points start at the later of the walk start and the effective invitation window. History and completed routes require history permission and respect the viewer's plan window measured from the walk's start. Routes exclude manual fixes and walker phone positions. All three GETs return `Cache-Control: no-store`.
 
 ### Alerts and geofences
 
@@ -337,12 +394,16 @@ Pet image uploads use `multipart/form-data` with a `pet` JSON part and an option
 | `DELETE` | `/api/alerts/{id}` | Dismiss an alert |
 | `POST` | `/api/geofences/circle/{petId}` | Create a circular geofence |
 | `POST` | `/api/geofences/polygon/{petId}` | Create a polygon geofence |
-| `GET` | `/api/geofences/{petId}` | Read a pet geofence |
-| `DELETE` | `/api/geofences/{petId}` | Delete a pet geofence |
+| `GET` | `/api/geofences/{petId}` | List all zones by ID, including disabled ones |
+| `PUT` | `/api/geofences/{petId}/{geofenceId}/enabled` | Enable or disable one zone with `{"enabled":true}` or `{"enabled":false}` |
+| `DELETE` | `/api/geofences/{petId}/{geofenceId}` | Delete one zone |
+| `DELETE` | `/api/geofences/{petId}` | Delete all zones for the pet |
+
+Anyone with pet access can list the zones. Only the owner or an admin can change them. The PUT returns the updated zone, including `enabled`. A missing or null flag returns `400`, and a zone ID that does not belong to the pet returns `404`.
 
 ### Lost-pet search groups
 
-To upload a group image, use `multipart/form-data` with a `group` part containing
+To create or update a group with an image, use `multipart/form-data` with a `group` part containing
 JSON and an optional `image` file part. The response includes `imageUrl`.
 The optional `whatsappGroupLink` field accepts HTTPS invitation links from
 `chat.whatsapp.com`, `www.whatsapp.com`, or `wa.me`.
@@ -356,16 +417,14 @@ curl -X POST http://localhost:8080/api/search-groups \
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/search-groups` | Create a group for a pet |
-| `POST` | `/api/search-groups` (`multipart/form-data`) | Create a group with an optional image (`group` JSON part + `image` file part) |
+| `POST` | `/api/search-groups` | Create a group using JSON or multipart with an optional image |
 | `GET` | `/api/search-groups` | List visible groups; supports pagination |
 | `GET` | `/api/search-groups/{id}` | Read one visible group |
 | `GET` | `/api/search-groups/my` | List groups for the current user |
 | `GET` | `/api/search-groups/my/rejoin-options` | List the current user's reentry options for active groups |
 | `GET` | `/api/search-groups/pet/{petId}` | List groups for a pet |
-| `PUT` | `/api/search-groups/{id}` | Update a group |
+| `PUT` | `/api/search-groups/{id}` | Update a group using JSON or multipart with an optional image |
 | `POST` | `/api/search-groups/{id}/close` | Close a group (creator only); history remains accessible to members |
-| `PUT` | `/api/search-groups/{id}` (`multipart/form-data`) | Update a group with an optional image |
 | `GET` | `/api/search-groups/{id}/image` | Read the group image |
 | `GET` | `/api/search-groups/{id}/messages` | List the group's internal chat messages |
 | `GET` | `/api/search-groups/{id}/messages/latest` | Read the latest chat page and its zero-based page number |
@@ -375,8 +434,8 @@ curl -X POST http://localhost:8080/api/search-groups \
 | `POST` | `/api/search-groups/{id}/rejoin-requests/{requestId}/approve` | Approve a rejoin request (creator only) |
 | `POST` | `/api/search-groups/{id}/rejoin-requests/{requestId}/reject` | Reject a rejoin request (creator only) |
 | `POST` | `/api/search-groups/{id}/leave` | Leave a group |
-| `GET` | `/api/search-groups/{id}/volunteers` | List group volunteers |
-| `GET` | `/api/search-groups/{id}/member-candidates` | Find candidate members |
+| `GET` | `/api/search-groups/{id}/volunteers` | List active volunteers (pet owner or admin) |
+| `GET` | `/api/search-groups/{id}/member-candidates` | Find candidate members with required `q` (name or email, admin only) |
 | `POST` | `/api/search-groups/{id}/volunteers/{userId}` | Add a volunteer |
 | `DELETE` | `/api/search-groups/{id}/volunteers/{userId}` | Remove a volunteer |
 
@@ -435,17 +494,19 @@ While a group is active, only active volunteers, the pet/group owner, and admini
 | `PUT` | `/api/walk-requests/{id}/decision` | Owner accepts, rejects, or cancels |
 | `GET` | `/api/walk-requests/{id}/messages` | Request chat history |
 | `POST` | `/api/walk-requests/{id}/messages` | Send a request chat message |
-| `POST` | `/api/walk-requests/{id}/start` | Start/resume a dog walk |
-| `GET` | `/api/dog-walks` | List visible active/history walks |
+| `POST` | `/api/walk-requests/{id}/start` | Start an accepted booking or retrieve its in-progress walk |
+| `GET` | `/api/dog-walks` | List visible walks, including direct walks with no booking or walker profile |
 | `GET` | `/api/dog-walks/{id}` | Read a walk |
 | `GET` | `/api/dog-walks/{id}/positions` | Read recorded walk positions |
-| `POST` | `/api/dog-walks/{id}/positions` | Submit a walker position |
-| `POST` | `/api/dog-walks/{id}/complete` | Complete a walk |
+| `POST` | `/api/dog-walks/{id}/positions` | Submit a walker position during an active booking |
+| `POST` | `/api/dog-walks/{id}/complete` | Complete a marketplace walk |
 
 ### Admin
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
+| `GET` | `/api/admin/users` | List users, plans, and pet counts |
+| `PUT` | `/api/admin/users/{userId}/plan` | Set a user's plan, e.g. `{"plan":"FAMILY"}` |
 | `GET` | `/api/admin/walkers` | List all walker profiles |
 | `POST` | `/api/admin/walkers` | Create a walker directly |
 | `PUT` | `/api/admin/walkers/{id}` | Approve/reject, activate/deactivate, or edit |
@@ -498,11 +559,12 @@ Public routes are limited to:
 
 - Static dashboard assets.
 - `/api/auth/**`.
+- `/api/temporary-access/accept` with an invitation token.
 - `/api/public/**`.
 - `/api/walker-applications`.
 - `/ws/**` and `/error`.
 
-All protected routes in this application require a valid JWT; `/api/admin/**` requires `ROLE_ADMIN`. Authorization is also enforced in domain services so users cannot use an ID to access another owner's pets, locations, geofences, requests, walks, or private group data. The sibling Transit README says FiruApp authentication was not carried over there.
+All protected routes require a valid JWT. `/api/admin/**` requires `ROLE_ADMIN`. Services also check access to the specific resource and operation. For example, reading a shared pet does not grant permission to edit its geofences, and confirming a booking grants only the [time-limited walker view](#dog-walk-marketplace-flow).
 
 Additional security characteristics:
 
@@ -524,6 +586,8 @@ At startup the order is:
 3. The script enables PostGIS, adds compatible columns/constraints, creates missing FiruApp marketplace tables, and creates indexes.
 4. Hibernate starts with `ddl-auto=validate` and verifies that the database matches the entities; Hibernate does not create tables in the normal configuration.
 5. `ApplicationReadyEvent` listeners start the GPS listener and seed demo walkers/owner data.
+
+On upgrade, existing geofences default to enabled. Check that `walk_requests.owner_confirmed_at` and `dog_walks.started_by_id` exist and that `dog_walks.walk_request_id` and `walker_profile_id` allow nulls. Direct walks rely on these changes. The partial unique index `idx_one_active_direct_walk_per_pet` covers in-progress direct walks only.
 
 The current configuration also has `spring.sql.init.continue-on-error=true` for compatibility with existing local databases. SQL failures are therefore logged rather than always aborting startup. The script is idempotent, but it is not a versioned migration system. For production schema evolution, replace or supersede it with Flyway or Liquibase.
 
@@ -557,6 +621,8 @@ Password: petpass
 
 ### Start FiruApp
 
+First restore the core tables as described in [database and schema lifecycle](#database-and-schema-lifecycle). The default Hibernate mode is `validate`. The [example environment file](.env.example) sets `update` for local setup if you explicitly load it.
+
 ```bash
 ./gradlew bootRun
 ```
@@ -569,11 +635,18 @@ Useful local commands:
 ./gradlew compileJava
 ./gradlew test
 node --check src/main/resources/static/app.js
-node --test src/test/js/search-groups.test.cjs
+node --test src/test/js/*.test.cjs
 git diff --check
 ```
 
-The full integration context requires a reachable PostgreSQL/PostGIS database. The GPS listener uses port `5000`; change `gps.listener.port` or `GPS_LISTENER_PORT` if another process owns it.
+The Java integration tests require a reachable PostgreSQL/PostGIS test database. This smaller suite checks walker access, geofences, the demo simulator, and Gmail submission using test doubles and a local HTTP server.
+
+```bash
+./gradlew test --tests '*WalkPetAccessServiceTest' --tests '*GeofenceActivationTest' \
+  --tests '*DemoGpsSimulatorTest' --tests '*GmailApiMailSenderTest'
+```
+
+The GPS listener uses port `5000`; change `gps.listener.port` or `GPS_LISTENER_PORT` if another process owns it.
 
 ### Build and run the Docker image
 
@@ -631,6 +704,9 @@ Spring values can be supplied through environment variables. The most important 
 | `SPRING_MAIL_PASSWORD` | empty | SMTP password |
 | `NOTIFICATIONS_EMAIL_PROVIDER` | `smtp` | Email transport (`smtp` or `gmail-api`) |
 | `NOTIFICATIONS_EMAIL_FROM` | empty | Sender address, required for Gmail API |
+| `GMAIL_CLIENT_ID` | empty | OAuth client ID for Gmail API |
+| `GMAIL_CLIENT_SECRET` | empty | Secret for the same OAuth client |
+| `GMAIL_REFRESH_TOKEN` | empty | Refresh token for the authorized sender |
 | `APP_VERIFICATION_BASE_URL` | `http://localhost:8080` | Public backend base URL used in signup confirmation and temporary access invitation links |
 | `SPRING_MAIL_SMTP_CONNECTION_TIMEOUT` | `10000` | SMTP connection timeout in milliseconds |
 | `SPRING_MAIL_SMTP_TIMEOUT` | `10000` | SMTP read timeout in milliseconds |
@@ -685,7 +761,7 @@ Para comprobar la entrega, registra una cuenta de prueba en FiruApp con otra dir
 
 ## Notifications and external integrations
 
-- Email supports Gmail API over HTTPS and Spring Mail/SMTP.
+- Email defaults to Spring Mail/SMTP. Setting `NOTIFICATIONS_EMAIL_PROVIDER=gmail-api` selects HTTPS for verification links, invitations, and notification emails. In Gmail mode, missing OAuth credentials or an invalid sender prevent the application from starting. A failed Gmail submission does not fall back to SMTP.
 - SMS uses Twilio when configured.
 - WhatsApp uses the Twilio WhatsApp sender when enabled.
 - Real-time alert events use Spring's in-memory STOMP broker and `/topic/alerts/{ownerId}`.
@@ -719,15 +795,16 @@ Demo walker data is enabled by default with `demo.walkers.enabled=true`. On appl
 To test the complete request flow:
 
 1. Open the app in a normal browser window and sign in as the demo owner.
-2. Choose a walker and create a walk request.
+2. Choose a walker and create a request for Luna with a start time close to the current time.
 3. Open an incognito/private window and sign in as that walker.
 4. Open the received request, quote or negotiate, and send a message.
 5. Return to the owner session to accept the proposal.
-6. Sign in as the walker again, start the walk, send browser GPS positions, and complete the walk.
+6. As the walker, start the walk and open **Ver ficha del perro** during the booked window. A pet without an in-window collar fix still has a profile.
+7. Send a browser position and check the route on the map. This leaves the collar position unchanged. Complete the walk and check that the profile closes.
 
 The dashboard stores its JWT in `localStorage`, so separate normal and incognito contexts are needed for owner/walker testing.
 
-There is a separate optional GPS demo for the configured `DEMO_ACCOUNT_EMAIL` (default `danico411@gmail.com`). When `DEMO_GPS_ENABLED=true`, a successful login seeds the synthetic pets Peluche, Bella, and Rocky with routes and the scheduled simulator publishes locations and demo geofence alerts.
+There is a separate optional GPS demo for the configured `DEMO_ACCOUNT_EMAIL` (default `danico411@gmail.com`). When `DEMO_GPS_ENABLED=true`, a successful login seeds the synthetic pets Peluche, Bella, and Rocky with routes and the scheduled simulator publishes locations and demo geofence alerts. For an outside-zone demo, it uses the first enabled zone or creates a circle if none exist. Disabling every existing zone skips that demo alert.
 
 ## Current limitations and roadmap
 
@@ -775,12 +852,19 @@ src/main/resources/
 └── schema.sql                    Idempotent startup schema/bootstrap script
 
 docs/
-├── firuapp-design-document.md    Extended architecture and design reference
-└── firuapp-study-guide.md        Repository-based backend study guide
+├── firuapp-design-document.md    Architecture and data model
+├── firuapp-study-guide.md        Repository-based backend study guide
+├── catalogo-requisitos.md        Requirements and test inventory
+├── matriz-trazabilidad-api.md    HTTP operations and associated requirements
+├── mapa-mental-funcionalidades.md Feature map
+├── plan-revision-codigo.md       Review plan and pending regression checks
+└── planes-y-limites.md           Commercial plans and enforced limits
 ```
 
 ## Related documentation
 
+- [Functional review notes](REVISION_FUNCIONALIDADES.md)
+- [Plans and limits](docs/planes-y-limites.md)
 - [Code review work plan by functionality](docs/plan-revision-codigo.md)
 - [Numbered functional and non-functional requirements](docs/catalogo-requisitos.md)
 - [HTTP API requirements traceability matrix](docs/matriz-trazabilidad-api.md)

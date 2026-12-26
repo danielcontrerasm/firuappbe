@@ -2,7 +2,9 @@
 
 La revisión de **grupos de búsqueda** cubrió creación y gestión, ingreso y reingreso, chat, notificaciones y sus flujos en el panel web. La política D01 distingue la salida voluntaria de la expulsión y reserva al creador la decisión sobre solicitudes de personas revocadas.
 
-Actualización del 28 de noviembre de 2026. Pasaron **191 pruebas de Gradle** con PostgreSQL/PostGIS desechable y **7 de JavaScript** con Node. La suite incluye un flujo HTTP autenticado de ingreso, expulsión, reingreso privado, aprobación y acceso al chat. Se comprobó también la migración de membresías del creador con dos ejecuciones en PostgreSQL. Quedan por comprobar las carreras con transacciones independientes, el uso manual en navegador y la entrega con proveedores externos. [Catálogo de requisitos](catalogo-requisitos.md) · [Matriz de API](matriz-trazabilidad-api.md)
+En la revisión de grupos del 28 de noviembre de 2026 pasaron **191 pruebas de Gradle** con PostgreSQL/PostGIS desechable y **7 de JavaScript** con Node. Se comprobó el flujo HTTP autenticado de ingreso, expulsión, reingreso privado, aprobación y acceso al chat, además de dos ejecuciones de la migración de membresías del creador en PostgreSQL.
+
+El plan incorpora los cambios de `5687f43` en paseos directos y reservados, permisos de ubicación, geocercas y correo. Las comprobaciones específicas figuran en [Casos de regresión de paseos, geocercas y correo](#casos-de-regresión-de-paseos-geocercas-y-correo). Consulta también el [catálogo de requisitos](catalogo-requisitos.md) y la [matriz de API](matriz-trazabilidad-api.md).
 
 ## Forma de trabajar
 
@@ -21,22 +23,22 @@ Seguridad, validación, transacciones, consultas, errores y privacidad se revisa
 
 ## Orden de revisión
 
-Los bloques 1–13 asignan una revisión principal a cada uno de los **141 RF vinculados al código**. Las dependencias se inspeccionan cuando haga falta, aunque su revisión completa esté en un bloque posterior. La columna «Orden dentro del bloque» define acciones sucesivas, no una única revisión masiva.
+Los bloques 1–13 asignan una revisión principal a **134 RF de FiruApp** y reservan un bloque separado para **15 RF históricos de Transit**. Las dependencias se inspeccionan cuando haga falta, aunque su revisión completa esté en un bloque posterior. La columna «Orden dentro del bloque» define la secuencia de acciones.
 
 | Bloque | Funcionalidades | Orden dentro del bloque | RF con revisión principal | Motivo |
 | --- | --- | --- | --- | --- |
 | 1 | Membresía en grupos | Join/reingreso → incorporación por gestor → salida → expulsión → concurrencia y notificación de altas. | RF-GRU-001 a RF-GRU-005; RF-GRU-017; RF-NOT-006 | Correcciones y pruebas HTTP aplicadas. Quedan escenarios concurrentes y entrega externa. |
 | 2 | Autenticación, planes y administración de usuarios | Registro/plan inicial → login/JWT → identidad/logout → cambio de plan → cada límite y beneficio → listado administrativo. | RF-AUT-001 a RF-AUT-005; RF-PLA-001 a RF-PLA-007; RF-ADM-001 | Identidad y privilegios afectan a todos los módulos; B08 y decisión D02. |
 | 3 | Alertas por WebSocket | Conexión → autenticación → autorización de cada suscripción → publicación al destinatario correcto. | RF-NOT-003 | B09: posible exposición de alertas a otra cuenta o a un visitante. |
-| 4 | Compartir mascotas y cuidadores | Compartir/listar/revocar → crear invitación → aceptar → vigencia → recurrencia → permisos por dato y consultas agregadas. | RF-ACC-001 a RF-ACC-004; RF-TMP-001 a RF-TMP-009 | B03, B04, B13 y B14: permisos y revocación de acceso a ubicación e historial. |
-| 5 | Paseadores, solicitudes y paseos | Alta/aprobación de perfil → solicitud → cotización → decisión → inicio → posiciones → finalización → chat y listados → edición/borrado de perfil. | RF-PAS-001 a RF-PAS-007; RF-SOL-001 a RF-SOL-007; RF-PSE-001 a RF-PSE-006 | B07: estados, actores, precio y coherencia entre solicitud y paseo. |
+| 4 | Compartir mascotas y cuidadores | Compartir/listar/revocar → enlace público de invitación → aceptar → vigencia → recurrencia → permisos por dato y consultas agregadas. | RF-ACC-001 a RF-ACC-004, RF-TMP-001 a RF-TMP-009 | B03, B04, B13 y B14. Revisar el acceso a la ubicación y al historial durante y después del paseo. |
+| 5 | Paseadores, solicitudes y paseos | Perfil y aprobación → solicitud y chat → cotización → confirmación → inicio → ficha y posiciones → cierre o cancelación → listados → edición/borrado del perfil. Paseo directo → estado e inicio → ruta → finalización → historial. | RF-PAS-001 a RF-PAS-007, RF-SOL-001 a RF-SOL-007, RF-PSE-001 a RF-PSE-012 | B07 y D05. Contrastar los dos flujos, el precio, la exclusión de paseos simultáneos y el vencimiento de permisos. |
 | 6 | Creación, consulta y chat de grupos | Crear/editar → visibilidad → detalle y listados → miembros/candidatos → chat → imagen y enlace WhatsApp. | RF-GRU-006 a RF-GRU-016; RF-CHA-001 a RF-CHA-002 | Correcciones de cuota, permisos, formulario y chat verificadas con pruebas automatizadas. B12 y D04 conservan decisiones de visibilidad y roles. |
 | 7 | Gestión de mascotas | Crear → listar/consultar → editar → vincular terminal → subir/leer imagen → perdida/encontrada → eliminar con dependencias. | RF-MAS-001 a RF-MAS-010 | Propiedad del recurso, datos, archivos y consecuencias del cambio de estado/borrado. |
 | 8 | GPS, ubicaciones e informes | Conexión → tramas/protocolos → ACK → hora/batería → persistencia/colas → posición manual → consultas/rutas → geocodificación → distancias → CSV/PDF. | RF-GPS-001 a RF-GPS-010; RF-LOC-001 a RF-LOC-009 | FIFO en ambos modos, fechas manuales, migración, ACK diferido, sesiones Topin y reintento de geocercas comprobados. Ver [evidencia y alcance pendiente](../REVISION_FUNCIONALIDADES.md#revisión-ingesta-gps). |
-| 9 | Geocercas y alertas persistidas | Crear cada geometría → listar/borrar → evaluar posición → crear alerta → consultar/cerrar. | RF-GEO-001 a RF-GEO-007; RF-ALT-001 a RF-ALT-003 | Permisos, bordes, ruido/repetición, destinatarios y decisión D06. |
-| 10 | Canales y eventos de notificación | Correo → SMS/WhatsApp → pérdida/recuperación → aviso a voluntarios → convocatoria. | RF-NOT-001; RF-NOT-002; RF-NOT-004; RF-NOT-005; RF-NOT-007 | B06 y entrega/fallos de proveedores. Completa los efectos ya inspeccionados en bloques 1, 7 y 9. |
-| 11 | Transit (proyecto separado) | Revisar de forma independiente el servicio hermano `../transit`, su persistencia, seguridad, notificaciones y despliegue. | RF-TRA-001 a RF-TRA-015 | Su README advierte que la autenticación FiruApp no fue trasladada y las notificaciones aún son logs. |
-| 12 | Panel web y demostración | Sesión/roles → cada formulario y su API → mapa/posiciones → exportaciones → refresco/tema → datos demo al arrancar/login/tareas. | RF-WEB-001 a RF-WEB-011; RF-DEM-001 a RF-DEM-003 | Verificar la experiencia completa y las diferencias UI/backend; aislamiento de datos sintéticos. |
+| 9 | Geocercas y alertas persistidas | Crear cada geometría → listar → desactivar/reactivar → evaluar posición → crear alerta → consultar/cerrar → borrar zona. | RF-GEO-001 a RF-GEO-008, RF-ALT-001 a RF-ALT-003 | Revisar permisos, cuota, zonas activas, bordes, alertas repetidas y destinatarios (D06). |
+| 10 | Canales y eventos de notificación | SMTP y Gmail API → SMS/WhatsApp → pérdida/recuperación → aviso a voluntarios → convocatoria. | RF-NOT-001, RF-NOT-002, RF-NOT-004, RF-NOT-005, RF-NOT-007 | Revisar B06 y los fallos de cada proveedor. Completa los efectos ya inspeccionados en bloques 1, 7 y 9. |
+| 11 | Transit (proyecto separado) | Revisar su persistencia, seguridad, notificaciones y despliegue en el [proyecto hermano](../../transit/README.md). | RF-TRA-001 a RF-TRA-015 | El servicio tiene su propia autenticación y sus propios canales de notificación. |
+| 12 | Panel web y demostración | Sesión/roles → formularios y API → ficha del perro y vencimiento → mapa/posiciones → exportaciones → refresco/tema → datos demo al arrancar/login/tareas. | RF-WEB-001 a RF-WEB-012, RF-DEM-001 a RF-DEM-003 | Revisar las diferencias entre panel y API, las respuestas tardías y el aislamiento de datos sintéticos. |
 | 13 | Métricas administrativas | Autorización → fuentes de métricas → significado y reinicio de contadores → presentación. | RF-ADM-002 | Que las señales operativas permitan detectar problemas y no induzcan conclusiones incorrectas. |
 | 14 | Calidad y operación del sistema | Consolidar controles revisados → consultas/carga/colas → migraciones → retención/restauración → despliegue/cierre → accesibilidad y mantenimiento. | RNF del catálogo: 57 en total | Completar mediciones y escenarios que no se demuestran revisando un único endpoint. Acordar objetivos pendientes antes de evaluarlos. |
 
@@ -99,7 +101,20 @@ La serialización por grupo, las restricciones de unicidad y las notificaciones 
 - [x] Pruebas con dobles de envío comprueban que las alertas telefónicas largas se abrevian y que el correo conserva todos los nombres de los grupos.
 - [ ] Simular en navegador los flujos de creación, gestión y reingreso con distintos perfiles.
 - [ ] Ejecutar carreras de alta, cuota y envío de chat frente a cierre o expulsión con conexiones independientes.
-- [ ] Confirmar entregas reales con SMTP/Twilio y acordar privacidad de contactos (D04), cupos tras cierre (D02) y cadencia de avisos entre posiciones GPS (D06).
+- [ ] Confirmar entregas reales con SMTP, Gmail API y Twilio y acordar privacidad de contactos (D04), cupos tras cierre (D02) y cadencia de avisos entre posiciones GPS (D06).
+
+## Casos de regresión de paseos, geocercas y correo
+
+Las referencias T corresponden al [inventario de pruebas](catalogo-requisitos.md#inventario-de-pruebas-existentes). El [registro de pruebas](../REVISION_FUNCIONALIDADES.md#pruebas-de-paseos-geocercas-y-correo) distingue las comprobaciones ejecutadas de los escenarios pendientes. Cada fila propone un caso adicional para cerrar la revisión.
+
+| Área | Cobertura en el repositorio | Comprobación adicional |
+| --- | --- | --- |
+| Paseo directo (T28) | Dos inicios simultáneos devuelven el mismo paseo. Se prueban la revocación del cuidador, el cierre por el dueño y la selección de puntos del collar. | Enfrentar el inicio directo al de una reserva para la misma mascota. Esperar un solo paseo activo y verificar qué recibe cada cliente. |
+| Reserva y ficha (T29, T30) | Confirmación del dueño, inicio, acceso del paseador asignado, horarios, cancelación y cierre. | Probar reservas antiguas sin `ownerConfirmedAt`, decisiones concurrentes y envío de posiciones durante la cancelación. |
+| Permisos de ruta (T28) | Se puede finalizar sin ver puntos ni consultar el historial. | Dar únicamente permiso de ubicación en una franja recurrente. Comprobar que la ruta en vivo excluye puntos previos a la aceptación o al comienzo de esa franja. |
+| Panel (T33) | Cambio de solicitud o sesión mientras se carga la ficha y borrado al vencer. | En dos navegadores, cancelar como dueño y observar cuándo desaparece la ficha del paseador tras el refresco. |
+| Geocercas (T10, T31) | Cambio explícito y repetido de `enabled`, permisos, ausencia de zonas activas y simulación. | Desactivar una zona al alcanzar la cuota y verificar que sigue contando. Reactivar una sola zona y comprobar la siguiente posición. |
+| Correo (T32) | SMTP por defecto, envío Gmail con servidor HTTP local, renovación OAuth y fallos de proveedor. | Probar confirmación e invitación desde el dominio público y comprobar la entrega real con cada proveedor configurado por separado. |
 
 ## Registro y criterio de cierre
 
