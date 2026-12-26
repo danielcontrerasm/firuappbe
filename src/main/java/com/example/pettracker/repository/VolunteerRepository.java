@@ -1,5 +1,7 @@
 package com.example.pettracker.repository;
 
+import com.example.pettracker.dto.VolunteerCard;
+import com.example.pettracker.dto.VolunteerDto;
 import com.example.pettracker.entity.Volunteer;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,6 +14,27 @@ import java.util.List;
 
 @Repository
 public interface VolunteerRepository extends JpaRepository<Volunteer, Long> {
+
+    @Query("""
+            SELECT new com.example.pettracker.dto.VolunteerCard(
+                u.id, u.name, CASE WHEN g.createdBy.id = u.id THEN false ELSE true END)
+            FROM Volunteer v
+            JOIN v.user u
+            JOIN v.searchGroup g
+            WHERE g.id = :groupId AND v.active = true AND COALESCE(v.revoked, false) = false
+            """)
+    List<VolunteerCard> findRosterCards(@Param("groupId") Long groupId, Pageable pageable);
+
+    @Query("""
+            SELECT new com.example.pettracker.dto.VolunteerDto(
+                v.id, u.id, u.name, u.email, u.phone, g.id, g.groupName, p.id, p.name, v.joinedAt, v.active)
+            FROM Volunteer v
+            LEFT JOIN v.user u
+            JOIN v.searchGroup g
+            LEFT JOIN g.pet p
+            WHERE g.id = :groupId AND v.active = true AND COALESCE(v.revoked, false) = false
+            """)
+    List<VolunteerDto> findRoster(@Param("groupId") Long groupId, Pageable pageable);
 
     Volunteer findByUserIdAndSearchGroupId(Long userId, Long searchGroupId);
 
@@ -37,8 +60,6 @@ public interface VolunteerRepository extends JpaRepository<Volunteer, Long> {
     List<Volunteer> findBySearchGroupIdAndActiveTrue(Long searchGroupId);
 
     List<Volunteer> findBySearchGroupIdAndActiveTrueOrderByJoinedAtAsc(Long searchGroupId);
-
-    List<Volunteer> findBySearchGroupIdAndActiveTrue(Long searchGroupId, Pageable pageable);
 
     List<Volunteer> findByUserIdAndActiveTrue(Long userId);
 

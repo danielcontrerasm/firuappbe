@@ -1,6 +1,7 @@
 package com.example.pettracker.repository;
 
 import com.example.pettracker.dto.SearchGroupRejoinOptionDto;
+import com.example.pettracker.dto.VolunteerRejoinRequestDto;
 import com.example.pettracker.entity.VolunteerRejoinRequest;
 import com.example.pettracker.entity.VolunteerRejoinRequest.Status;
 import java.util.List;
@@ -53,9 +54,14 @@ public interface VolunteerRejoinRequestRepository extends JpaRepository<Voluntee
             """)
     Optional<VolunteerRejoinRequest> findWithDetailsById(@Param("id") Long id);
 
-    // REVIEWED
-    @EntityGraph(attributePaths = {"volunteer.user", "searchGroup"})
-    List<VolunteerRejoinRequest> findBySearchGroupIdAndStatusOrderByCreatedAtAsc(
-            Long searchGroupId,
-            Status status);
+    @Query("""
+            SELECT new com.example.pettracker.dto.VolunteerRejoinRequestDto(
+                r.id, r.searchGroup.id, u.id, u.name, 'PENDING', r.createdAt, r.resolvedAt)
+            FROM VolunteerRejoinRequest r
+            JOIN r.volunteer v
+            LEFT JOIN v.user u
+            WHERE r.searchGroup.id = :groupId AND r.status = PENDING
+            ORDER BY r.createdAt ASC, r.id ASC
+            """)
+    List<VolunteerRejoinRequestDto> findPending(@Param("groupId") Long groupId, Pageable pageable);
 }

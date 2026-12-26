@@ -104,7 +104,9 @@ public class SearchGroupMapper {
     public VolunteerDto toDto(Volunteer volunteer) {
         User user = volunteer.getUser();
         SearchGroup searchGroup = volunteer.getSearchGroup();
-        Pet pet = searchGroup == null ? null : searchGroup.getPet();
+        // A pending rejoin only grants access to the group's identity.
+        Pet pet = searchGroup == null || Boolean.TRUE.equals(volunteer.getRevoked())
+                ? null : searchGroup.getPet();
 
         return new VolunteerDto(
                 volunteer.getId(),

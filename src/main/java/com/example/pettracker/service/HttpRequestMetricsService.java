@@ -5,11 +5,15 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerMapping;
 
 @Service
+@Slf4j
 public class HttpRequestMetricsService extends OncePerRequestFilter {
 
     private final AtomicLong totalRequests = new AtomicLong();
@@ -25,10 +29,18 @@ public class HttpRequestMetricsService extends OncePerRequestFilter {
             FilterChain filterChain) throws ServletException, IOException {
         totalRequests.incrementAndGet();
         inFlightRequests.incrementAndGet();
+        long groupStart = System.nanoTime();
         try {
             filterChain.doFilter(request, response);
         } finally {
             inFlightRequests.decrementAndGet();
+            Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+            if (pattern instanceof String route && route.startsWith("/api/search-groups")) {
+                long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - groupStart);
+                var event = elapsed >= 1000 || response.getStatus() >= 500 ? log.atWarn() : log.atDebug();
+                event.log("search_group method={} route={} status={} elapsedMs={}",
+                        request.getMethod(), route, response.getStatus(), elapsed);
+            }
             recordStatus(response.getStatus());
         }
     }

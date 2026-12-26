@@ -14,6 +14,8 @@ import com.example.pettracker.event.VolunteerRejoinResolvedEvent;
 import com.example.pettracker.dto.SearchGroupUpdateRequest;
 import com.example.pettracker.dto.SearchGroupCreationCommand;
 import com.example.pettracker.dto.VolunteerCandidateDto;
+import com.example.pettracker.dto.VolunteerCard;
+import com.example.pettracker.dto.VolunteerDto;
 import com.example.pettracker.dto.VolunteerRejoinRequestDto;
 import com.example.pettracker.repository.SearchGroupRepository;
 import com.example.pettracker.repository.UserRepository;
@@ -24,6 +26,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Pageable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.web.multipart.MultipartFile;
@@ -31,9 +34,12 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -44,6 +50,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional
 public class VolunteerService {
 
+    private static final int VOLUNTEER_LOOKUP_BATCH_SIZE = 100;
     private static final Set<String> ALLOWED_IMAGE_TYPES = Set.of(
             "image/jpeg",
             "image/png",
@@ -73,11 +80,8 @@ public class VolunteerService {
      */
     // REVIEWED
     public JoinSearchGroupResult joinSearchGroupWithResult(Long userId, Long searchGroupId) {
-        log.info("Join search group request userId={} searchGroupId={}", userId, searchGroupId);
-
-        // Find user
         User user = userRepository.findById(userId)
-            .orElseThrow(() -> new RuntimeException("User not found with id: " + userId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
         SearchGroup searchGroup = requireSearchGroupForUpdate(searchGroupId);
         Volunteer existingVolunteer = volunteerRepository.findByUserIdAndSearchGroupId(userId, searchGroupId);
@@ -95,14 +99,13 @@ public class VolunteerService {
             return requestVolunteerRejoin(existingVolunteer, searchGroup);
         }
         if (active) {
-            log.warn("User {} is already an active volunteer in search group {}", userId, searchGroupId);
+            log.debug("Group join already active searchGroupId={}", searchGroupId);
             return new JoinSearchGroupResult(existingVolunteer, true, false, false, null, false);
         }
 
-        Volunteer savedVolunteer = addVolunteerMembership(searchGroup, user);
+        Volunteer savedVolunteer = activateMembership(searchGroup, user, existingVolunteer);
         boolean reactivated = existingVolunteer != null;
-        log.info("User {} joined search group {} as volunteer volunteerId={} reactivated={}",
-                userId, searchGroupId, savedVolunteer.getId(), reactivated);
+        log.info("Group join searchGroupId={} reactivated={}", searchGroupId, reactivated);
 
         eventPublisher.publishEvent(new VolunteerJoinedGroupEvent(userId, searchGroupId));
 
@@ -126,8 +129,7 @@ public class VolunteerService {
                 .createdAt(Instant.now())
                 .build());
         eventPublisher.publishEvent(new VolunteerRejoinRequestedEvent(request.getId()));
-        log.info("Created rejoin request requestId={} userId={} searchGroupId={}",
-                request.getId(), membership.getUser().getId(), searchGroup.getId());
+        log.info("Created rejoin request requestId={} searchGroupId={}", request.getId(), searchGroup.getId());
         return new JoinSearchGroupResult(membership, false, false, true, request.getId(), false);
     }
 
@@ -182,7 +184,7 @@ public class VolunteerService {
         volunteer.setRevoked(false);
         volunteerRepository.save(volunteer);
 
-        log.info("User {} left search group {}", userId, searchGroupId);
+        log.info("Group member left searchGroupId={}", searchGroupId);
     }
 
     /**
@@ -266,23 +268,14 @@ public class VolunteerService {
             .build();
         setImageIfPresent(searchGroup, command.image());
 
+        List<User> initialMembers = initialVolunteers(volunteerUserIds, petOwner.getId());
         SearchGroup savedGroup = searchGroupRepository.save(searchGroup);
-
-        // Keep the creator active as a member of the group.
-        addVolunteerMembership(savedGroup, petOwner);
-
-
-        if (volunteerUserIds != null) {
-            volunteerUserIds.stream()
-                    .filter(id -> id != null && !id.equals(petOwner.getId()))
-                    .distinct()
-                    .map(id -> userRepository.findById(id)
-                            .orElseThrow(() -> new RuntimeException("Volunteer not found with id: " + id)))
-                    .forEach(user -> {
-                        addVolunteerMembership(savedGroup, user);
-                    });
+        // The new group has no previous memberships and the creator always joins first.
+        activateMembership(savedGroup, petOwner, null);
+        for (User member : initialMembers) {
+            activateMembership(savedGroup, member, null);
         }
-        log.info("Created search group {} for lost pet {}", savedGroup.getId(), lostPet.getId());
+        log.info("Created group searchGroupId={} members={}", savedGroup.getId(), initialMembers.size() + 1);
 
         eventPublisher.publishEvent(new SearchGroupCreatedEvent(
                 savedGroup.getId(),
@@ -293,6 +286,31 @@ public class VolunteerService {
                 savedGroup.getCity()));
 
         return savedGroup;
+    }
+
+    private List<User> initialVolunteers(List<Long> requestedIds, Long creatorId) {
+        if (requestedIds == null || requestedIds.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ids = requestedIds.stream()
+                .filter(id -> id != null && !id.equals(creatorId))
+                .distinct()
+                .toList();
+        List<User> members = new ArrayList<>(ids.size());
+        for (int start = 0; start < ids.size(); start += VOLUNTEER_LOOKUP_BATCH_SIZE) {
+            List<Long> batch = ids.subList(start, Math.min(start + VOLUNTEER_LOOKUP_BATCH_SIZE, ids.size()));
+            // findAllById can return fewer rows and does not preserve request order.
+            Map<Long, User> byId = userRepository.findAllById(batch).stream()
+                    .collect(Collectors.toMap(User::getId, Function.identity()));
+            for (Long id : batch) {
+                User member = byId.get(id);
+                if (member == null) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Requested volunteer not found");
+                }
+                members.add(member);
+            }
+        }
+        return members;
     }
 
     // REVIEWED
@@ -352,36 +370,29 @@ public class VolunteerService {
 
     // REVIEWED
     public Volunteer addVolunteer(Long searchGroupId, Long userId, User actingUser) {
-        log.info("Add group member request actingUserId={} targetUserId={} searchGroupId={}",
-                actingUser == null ? null : actingUser.getId(), userId, searchGroupId);
-
         SearchGroup searchGroup = requireSearchGroupForUpdate(searchGroupId);
         requireGroupManager(actingUser, searchGroup);
         if (SearchGroup.STATUS_CLOSED.equalsIgnoreCase(searchGroup.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This search group is closed");
         }
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         Volunteer previousMembership = volunteerRepository.findByUserIdAndSearchGroupId(userId, searchGroupId);
-        boolean wasAlreadyActive = isActiveMember(previousMembership);
         if (previousMembership != null && Boolean.TRUE.equals(previousMembership.getRevoked())) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "A revoked member must request to rejoin; only the group creator can decide");
         }
 
-        // Keep an active membership unchanged; otherwise create or reactivate it and notify listeners.
-        Volunteer volunteer = wasAlreadyActive
-                ? previousMembership
-                : addVolunteerMembership(searchGroup, user);
-
-        // Notify listeners only when this call creates or reactivates a membership.
-        if (!wasAlreadyActive) {
-            eventPublisher.publishEvent(new VolunteerAddedToGroupEvent(userId, searchGroupId));
+        if (isActiveMember(previousMembership)) {
+            log.debug("Group add already active searchGroupId={}", searchGroupId);
+            return previousMembership;
         }
-        log.info("Group member added actingUserId={} targetUserId={} searchGroupId={} volunteerId={} active={}",
-                actingUser == null ? null : actingUser.getId(), userId, searchGroupId,
-                volunteer.getId(), volunteer.getActive());
+        User user = previousMembership == null
+                ? userRepository.findById(userId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"))
+                : previousMembership.getUser();
+        Volunteer volunteer = activateMembership(searchGroup, user, previousMembership);
+        eventPublisher.publishEvent(new VolunteerAddedToGroupEvent(userId, searchGroupId));
+        log.info("Group member added searchGroupId={} reactivated={}", searchGroupId, previousMembership != null);
         return volunteer;
     }
 
@@ -390,15 +401,23 @@ public class VolunteerService {
         SearchGroup searchGroup = requireSearchGroupForUpdate(searchGroupId);
         requireGroupManager(actingUser, searchGroup);
         if (searchGroup.getCreatedBy() != null && userId.equals(searchGroup.getCreatedBy().getId())) {
-            throw new RuntimeException("The group creator cannot be removed");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The group creator cannot be removed");
         }
         Volunteer membership = volunteerRepository.findByUserIdAndSearchGroupId(userId, searchGroupId);
         if (membership == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Volunteer membership not found");
         }
+        if (!Boolean.TRUE.equals(membership.getActive())) {
+            if (Boolean.TRUE.equals(membership.getRevoked())) {
+                return;
+            }
+            // A delayed removal must not convert a voluntary departure into a revocation.
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Volunteer has already left the group");
+        }
         membership.setActive(false);
         membership.setRevoked(true);
         volunteerRepository.save(membership);
+        log.info("Group membership revoked searchGroupId={}", searchGroupId);
     }
 
     // REVIEWED
@@ -417,21 +436,22 @@ public class VolunteerService {
         if (normalizedQuery.length() < 2) {
             throw new RuntimeException("q must contain at least 2 characters");
         }
+        if (normalizedQuery.indexOf('\0') >= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "q contains a null character");
+        }
         if (normalizedQuery.length() > 100) {
             throw new RuntimeException("q cannot exceed 100 characters");
         }
         return userRepository.searchVolunteerCandidates(searchGroupId, normalizedQuery, pageable);
     }
 
-    // REVIEWED
-    @Transactional(readOnly = true)
-    public List<VolunteerRejoinRequestDto> listPendingRejoinRequests(Long searchGroupId, User actingUser) {
-        SearchGroup searchGroup = requireSearchGroup(searchGroupId);
-        requireGroupCreator(actingUser, searchGroup);
-        return rejoinRequestRepository.findBySearchGroupIdAndStatusOrderByCreatedAtAsc(
-                        searchGroupId, Status.PENDING).stream()
-                .map(this::toRejoinRequestDto)
-                .toList();
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<VolunteerRejoinRequestDto> listPendingRejoinRequests(
+            Long searchGroupId, User actingUser, Pageable pageable) {
+        if (!searchGroupRepository.existsByIdAndCreatedById(searchGroupId, actingUser.getId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Search group not found");
+        }
+        return rejoinRequestRepository.findPending(searchGroupId, pageable);
     }
 
     // REVIEWED
@@ -514,25 +534,14 @@ public class VolunteerService {
     }
 
     // REVIEWED
-    private Volunteer addVolunteerMembership(SearchGroup searchGroup, User user) {
-        Volunteer volunteer = volunteerRepository.findByUserIdAndSearchGroupId(user.getId(), searchGroup.getId());
-        boolean reactivated = volunteer != null;
-        if (volunteer == null) {
-            volunteer = Volunteer.builder()
-                    .user(user)
-                    .searchGroup(searchGroup)
-                    .active(true)
-                    .joinedAt(Instant.now())
-                    .build();
-        } else {
-            volunteer.setActive(true);
-            volunteer.setJoinedAt(Instant.now());
-        }
+    private Volunteer activateMembership(SearchGroup searchGroup, User user, Volunteer previous) {
+        Volunteer volunteer = previous == null
+                ? Volunteer.builder().user(user).searchGroup(searchGroup).build()
+                : previous;
+        volunteer.setActive(true);
+        volunteer.setJoinedAt(Instant.now());
         volunteer.setRevoked(false);
-        Volunteer savedVolunteer = volunteerRepository.save(volunteer);
-        log.debug("Saved volunteer membership userId={} searchGroupId={} volunteerId={} reactivated={}",
-                user.getId(), searchGroup.getId(), savedVolunteer.getId(), reactivated);
-        return savedVolunteer;
+        return volunteerRepository.save(volunteer);
     }
 
     private SearchGroup requireSearchGroup(Long searchGroupId) {
@@ -588,8 +597,9 @@ public class VolunteerService {
     }
 
     private void validateCoverageRadius(Double coverageRadiusKm) {
-        if (coverageRadiusKm != null && coverageRadiusKm < 0) {
-            throw new RuntimeException("coverageRadiusKm cannot be negative");
+        if (coverageRadiusKm != null && (!Double.isFinite(coverageRadiusKm) || coverageRadiusKm < 0)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "coverageRadiusKm must be finite and non-negative");
         }
     }
 
@@ -601,6 +611,9 @@ public class VolunteerService {
     }
 
     private String validateLength(String value, String fieldName, int maxLength) {
+        if (value != null && value.indexOf('\0') >= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldName + " contains a null character");
+        }
         if (value != null && value.codePointCount(0, value.length()) > maxLength) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     fieldName + " cannot exceed " + maxLength + " characters");
@@ -727,9 +740,24 @@ public class VolunteerService {
         return volunteerRepository.findBySearchGroupIdAndActiveTrue(searchGroupId);
     }
 
-    // REVIEWED
-    public List<Volunteer> getActiveVolunteersForGroup(Long searchGroupId, Pageable pageable) {
-        return volunteerRepository.findBySearchGroupIdAndActiveTrue(searchGroupId, pageable);
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<VolunteerCard> rosterCards(Long groupId, User viewer, Pageable pageable) {
+        requireRosterPermission(groupId, viewer);
+        return volunteerRepository.findRosterCards(groupId, pageable);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<VolunteerDto> roster(Long groupId, User viewer, Pageable pageable) {
+        requireRosterPermission(groupId, viewer);
+        return volunteerRepository.findRoster(groupId, pageable);
+    }
+
+    private void requireRosterPermission(Long groupId, User viewer) {
+        boolean permitted = searchGroupRepository.findRosterPermission(groupId, viewer.getId(), User.Role.ADMIN)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Search group not found"));
+        if (!permitted) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the group owner or an admin can view members");
+        }
     }
 
     /**

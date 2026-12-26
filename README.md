@@ -440,6 +440,19 @@ curl -X POST http://localhost:8080/api/search-groups \
 | `DELETE` | `/api/search-groups/{id}/volunteers/{userId}` | Remove a volunteer |
 
 Search groups have `PRIVATE` or `PUBLIC` visibility, defaulting to `PRIVATE`.
+The dashboard requests `view=compact` on the group and volunteer lists. Group
+cards include display and edit fields, a member count and the caller's action
+flags. They omit contacts, invitation links and embedded volunteer lists.
+Compact volunteer rows contain `userId`, `userName` and `canRemove`. Omitting
+the parameter keeps the original list format. Pending rejoin requests accept
+`page` (zero-based) and `size` (default 50, maximum 100), ordered by creation
+time and ID. Omitting both returns the full pending list for existing clients.
+
+For group creation, edits and closure, send `Prefer: return=minimal` to skip
+the group representation. Creation returns 201 with a Location header. Edits
+and closure return 204. Without this preference, clients still receive the
+group. Edits may send just the changed fields.
+
 Public group details are available to authenticated users. Private details
 require admin, pet owner, creator, or active volunteer access; inaccessible
 groups return `404`. Chat has its own membership checks. Discovery lists have
@@ -459,7 +472,11 @@ shows eligible former memberships under **Reingreso a grupos**. The paginated
 rejoin-options endpoint returns only `groupId`, `groupName`, and `pendingRequestId`
 for the caller's own revoked memberships in active groups. Submit a request
 through the regular join endpoint when `pendingRequestId` is null.
-The creator remains an active member and cannot leave or be removed. Membership
+A pending join response omits the pet's identity by returning null for
+`volunteer.petId` and `volunteer.petName`. Retrying removal of an already
+revoked member returns 204. Removing a user who has voluntarily left returns
+409 so their departure stays voluntary. The creator cannot leave or be removed
+and either attempt returns 409. Membership
 changes are serialized by group, and the database enforces one membership row
 per user and group. Existing duplicate rows are consolidated during schema
 initialization, preferring an active row and then the most recent join. Existing
@@ -481,6 +498,8 @@ email or SMS after the creator approves or rejects the request. The five group e
 
 Group chat messages use JSON such as `{ "body": "I am searching the north side." }`.
 While a group is active, only active volunteers, the pet/group owner, and administrators can read or send messages. After closure, authorized users can still read history, but no one can add messages.
+Each successful chat POST is a separate message, even for identical text.
+After an ambiguous network failure, check history before retrying.
 
 ### Walker marketplace and dog walks
 
