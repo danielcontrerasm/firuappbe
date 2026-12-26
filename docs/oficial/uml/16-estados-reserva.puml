@@ -1,0 +1,19 @@
+@startuml
+[*] --> PENDING
+PENDING --> NEGOTIATING : cotizar
+NEGOTIATING --> NEGOTIATING : ajustar precio
+PENDING --> ACCEPTED : confirmar
+NEGOTIATING --> ACCEPTED : confirmar
+PENDING --> REJECTED : rechazar
+NEGOTIATING --> REJECTED : rechazar
+ACCEPTED --> REJECTED : rechazar antes del inicio
+PENDING --> CANCELLED : cancelar
+NEGOTIATING --> CANCELLED : cancelar
+ACCEPTED --> CANCELLED : cancelar
+ACCEPTED --> IN_PROGRESS : iniciar [mascota libre o ausente]
+IN_PROGRESS --> CANCELLED : cancelar
+IN_PROGRESS --> COMPLETED : completar
+REJECTED --> [*]
+CANCELLED --> [*]
+COMPLETED --> [*]
+@enduml

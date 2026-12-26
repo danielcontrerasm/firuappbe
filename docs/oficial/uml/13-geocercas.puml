@@ -1,0 +1,20 @@
+@startuml
+start
+:Recibir posición para evaluación;
+:Consultar zonas habilitadas de la mascota;
+if (¿Hay zonas habilitadas?) then (sí)
+  :Comparar el punto con círculos y polígonos;
+  if (¿Alguna zona contiene el punto?) then (sí)
+    :Terminar sin alerta;
+    stop
+  else (no)
+    :Crear alerta BOUNDARY con estado OPEN;
+    :Solicitar aviso al dueño;
+    :Solicitar aviso a grupos activos;
+    stop
+  endif
+else (no)
+  :Omitir la evaluación espacial;
+  stop
+endif
+@enduml

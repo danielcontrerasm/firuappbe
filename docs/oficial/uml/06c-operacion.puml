@@ -1,0 +1,23 @@
+@startuml
+left to right direction
+actor "Administrador" as A
+actor "Destinatario" as D
+rectangle "FiruApp  /  Operación y avisos" {
+  usecase "CU-11\nAdministrar planes" as U1
+  usecase "CU-11\nAprobar paseadores" as U2
+  usecase "CU-11\nSupervisar métricas" as U3
+  usecase "CU-12\nRecibir avisos por correo" as U4
+  usecase "CU-12\nRecibir SMS o WhatsApp" as U5
+  usecase "CU-12\nRecibir avisos en tiempo real" as U6
+}
+actor "Proveedor de\ncorreo" as Mail
+actor "Twilio" as Twilio
+A -- U1
+A -- U2
+A -- U3
+D -- U4
+D -- U5
+D -- U6
+U4 -- Mail
+U5 -- Twilio
+@enduml

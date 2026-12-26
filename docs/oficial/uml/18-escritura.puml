@@ -1,0 +1,36 @@
+@startuml
+hide footbox
+participant "Paseo directo\nPetWalkService" as D
+database "PostgreSQL" as DB
+participant "Reserva aceptada\nWalkerMarketplaceService" as R
+
+note over D,R
+  Dos transacciones autorizadas, una misma mascota.
+  El orden de adquisición del bloqueo determina el resultado.
+end note
+R -> DB : Bloquear solicitud y comprobar\nque aún no tiene paseo
+alt El inicio directo bloquea primero la mascota
+  D -> DB : Bloquear mascota y verificar acceso
+  R -> DB : Solicitar bloqueo de la misma mascota
+  note right of DB : La reserva espera
+  D -> DB : Buscar paseo activo
+  DB --> D : Ninguno
+  D -> DB : Insertar paseo con started_by_id\ny confirmar la transacción
+  DB --> R : Bloqueo concedido
+  R -> DB : Buscar paseo activo
+  DB --> R : Ya existe el directo
+  R -> DB : Revertir la transacción
+  note right of DB : Conflicto 409. La solicitud sigue aceptada.
+else La reserva bloquea primero la mascota
+  R -> DB : Bloquear mascota
+  D -> DB : Solicitar bloqueo de la misma mascota
+  note left of DB : El inicio directo espera
+  R -> DB : Comprobar que no hay paseo activo
+  R -> DB : Insertar paseo con walk_request_id,\nactualizar solicitud y confirmar
+  DB --> D : Bloqueo concedido
+  D -> DB : Verificar acceso y buscar paseo activo
+  DB --> D : Paseo reservado en curso
+  D -> DB : Confirmar sin crear otro paseo
+  note left of DB : Se devuelve el estado del reservado
+end
+@enduml

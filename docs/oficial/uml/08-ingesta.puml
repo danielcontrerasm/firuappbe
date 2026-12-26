@@ -1,0 +1,37 @@
+@startuml
+hide footbox
+participant "Collar" as Device
+participant "Netty" as IO
+participant "Ingesta GPS" as Job
+database "PostgreSQL" as DB
+participant "Geocercas" as Geo
+Device -> IO : Posición de terminal conocido
+IO ->> Job : Encolar por terminal
+alt Sin capacidad
+  Job -->> IO : FAILED
+  note over Device, IO : Sin ACK positivo
+else Tarea admitida
+  Job -> Job : Validar señal, coordenadas y hora
+  opt Datos válidos
+    Job -> DB : Consultar última hora del collar
+  end
+  alt Inválida, repetida o anterior
+    Job -->> IO : REJECTED
+    IO --> Device : ACK positivo
+  else Posición nueva
+    Job -> DB : Guardar ubicación del collar
+    alt Escritura confirmada
+      DB --> Job : Ubicación persistida
+      Job ->> Geo : Solicitar evaluación
+      opt El ejecutor rechaza la tarea
+        Job -> Job : Intentar encolar reintento
+      end
+      Job -->> IO : PERSISTED
+      IO --> Device : ACK positivo
+    else Fallo de persistencia
+      Job -->> IO : FAILED
+      note over Device, IO : Sin ACK positivo
+    end
+  end
+end
+@enduml

@@ -1,0 +1,25 @@
+@startuml
+start
+:Recibir solicitud HTTP de /api;
+if (¿Bearer válido?) then (sí)
+  :Recuperar cuenta y autoridades\npara autenticar la petición;
+else (no)
+  :Continuar sin autenticación JWT;
+endif
+if (¿Operación pública?) then (sí)
+  :Aplicar reglas de la operación\nincluidos los tokens de enlace;
+else (no)
+  if (¿Hay sesión y el rol cubre la ruta?) then (sí)
+    :Resolver recurso y comprobar\npermisos, plan, horario y estado;
+  else (no)
+    :403 en el filtro;
+    stop
+  endif
+endif
+if (¿Se satisfacen los controles?) then (sí)
+  :Ejecutar operación y responder\ncon JSON, archivo o sin cuerpo;
+else (no)
+  :Tratar el error de dominio\n400, 403, 404, 409 o 410;
+endif
+stop
+@enduml

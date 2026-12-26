@@ -1,0 +1,27 @@
+@startuml
+hide footbox
+participant "Geocercas\ny alertas" as G
+database "PostgreSQL" as DB
+participant "Avisos" as N
+queue "Broker STOMP\nlocal" as B
+actor "Cliente" as C
+C -> B : SUBSCRIBE /topic/alerts/{ownerId}
+G -> DB : Leer zonas habilitadas de la mascota
+alt Sin zonas activas o dentro de alguna
+  G -> G : Terminar sin alerta de límite
+else Fuera de todas
+  G -> DB : Guardar alerta BOUNDARY
+  G ->> N : Solicitar aviso al dueño
+  G -> N : Avisar a miembros según sus reglas
+  N -> N : Intentar canales de contacto configurados
+  N -> B : Publicar texto para el dueño
+  B -->> C : Aviso si está suscrito y conectado
+end
+note over B,C
+  Sin historial de entrega en el broker.
+  El canal no reemplaza a la bandeja.
+end note
+C -> G : GET /api/alerts con JWT\npor medio de la API de alertas
+G -> DB : Consultar alertas OPEN autorizadas
+G --> C : Lista persistida
+@enduml

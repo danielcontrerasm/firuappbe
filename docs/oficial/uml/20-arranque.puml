@@ -1,0 +1,28 @@
+@startuml
+start
+:Ensayar en una base aislada\nVerificar versión y disponibilidad de PostGIS;
+if (¿Existe el esquema anterior?) then (sí)
+  :Restaurar una copia de ensayo\ny registrar restricciones y recuentos previos;
+else (no)
+  if (¿Hay una base inicial validada?) then (sí)
+    :Instalar la línea base compatible\ncon las tablas históricas;
+  else (no)
+    :Detener la instalación\nPreparar y validar una línea base;
+    stop
+  endif
+endif
+:Revisar duplicados, nulos y estados\nPrever cambios de datos y bloqueos;
+:Probar schema.sql con control de errores\ny revisar el resultado en el catálogo;
+if (¿El ensayo cumple las comprobaciones?) then (sí)
+  :Repetir el arranque con la configuración\nprevista y la validación de Hibernate;
+else (no)
+  :Corregir el plan y repetir en una copia limpia;
+  stop
+endif
+if (¿Coinciden el esquema, los datos y las pruebas?) then (sí)
+  :Documentar recuperación y autorizar\nla ventana de despliegue;
+else (no)
+  :Suspender el cambio y conservar evidencia;
+endif
+stop
+@enduml

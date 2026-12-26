@@ -1,0 +1,35 @@
+@startuml
+hide footbox
+actor "Dueño o cuidador" as U
+participant "API de paseos" as API
+participant "PetWalkService" as S
+database "PostgreSQL" as DB
+U -> API : POST /walks/start
+API -> S : start(petId, usuario)
+S -> DB : Bloquear mascota y comprobar acceso
+S -> DB : Buscar paseo IN_PROGRESS
+alt Existe un paseo directo o reservado
+  DB --> S : Paseo en curso
+else Ninguno en curso
+  S -> DB : Insertar paseo directo con started_by_id
+end
+S --> API : Estado del paseo
+API --> U : 200 con walkId, directWalk y canFinish
+opt Paseo directo
+  U -> API : GET /walks/{walkId}/route
+  API -> S : Validar mascota, paseo y permisos
+  opt Puede consultar puntos
+    S -> DB : Obtener posiciones del collar en la franja
+  end
+  API --> U : Ruta con puntos autorizados o lista vacía
+  U -> API : POST /walks/{walkId}/finish
+  API -> S : finish(petId, walkId, usuario)
+  S -> DB : Bloquear mascota y comprobar acceso actual
+  alt Dueño o iniciador aún autorizado
+    S -> DB : Completar solo si sigue en curso
+    API --> U : 200 con el estado actual de la mascota
+  else Permiso insuficiente
+    API --> U : 403
+  end
+end
+@enduml

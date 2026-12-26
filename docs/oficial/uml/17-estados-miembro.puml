@@ -1,0 +1,14 @@
+@startuml
+state "Activa" as Active
+state "Salida voluntaria" as Left
+state "Revocada" as Revoked
+state "Revocada con solicitud pendiente" as Pending
+[*] --> Active
+Active --> Left : salir [no es creador]
+Active --> Revoked : retirar [no es creador]
+Left --> Active : reincorporar [grupo activo y acceso permitido]
+Left --> Revoked : retirar [gestor autorizado]
+Revoked --> Pending : solicitar [grupo activo]
+Pending --> Active : aprobar [creador y grupo activo]
+Pending --> Revoked : rechazar [creador]
+@enduml

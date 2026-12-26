@@ -1,0 +1,35 @@
+@startuml
+hide footbox
+actor "Exmiembro" as V
+participant "API y servicio\nde grupos" as G
+database "PostgreSQL" as DB
+participant "Avisos" as N
+actor "Creador" as C
+V -> G : POST /join
+G -> DB : Bloquear grupo y leer membresía
+note over G, DB : Grupo activo y membresía revocada
+  G -> DB : Buscar solicitud pendiente
+  alt Ya existe
+    DB --> G : ID existente
+  else Primer intento
+    G -> DB : Insertar PENDING
+    G -> G : Publicar evento de solicitud
+  end
+  G -> DB : Confirmar transacción
+  opt Solicitud nueva
+    G ->> N : Procesar evento tras confirmar
+    N ->> C : Intentar aviso
+  end
+  G --> V : 202 con el ID de solicitud
+C -> G : Aprobar o rechazar
+G -> DB : Bloquear grupo y verificar creador y solicitud
+alt Aprobar en grupo activo
+  G -> DB : Reactivar membresía y guardar APPROVED
+else Rechazar
+  G -> DB : Guardar REJECTED y conservar revocación
+end
+G -> DB : Confirmar decisión
+G ->> N : Procesar evento de resolución
+N ->> V : Intentar aviso del resultado
+G --> C : 200 con la decisión
+@enduml

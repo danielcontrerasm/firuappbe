@@ -1,0 +1,33 @@
+@startuml
+start
+:Comprobar acceso a la mascota;
+if (¿Sin acceso?) then (sí)
+  :Denegar con 403;
+  stop
+endif
+:Buscar paseo directo de la mascota;
+if (¿Falta o es un estado inválido?) then (sí)
+  :Responder 404;
+  stop
+endif
+if (¿Paseo terminado?) then (sí)
+  if (¿Sin historial o fuera del plan?) then (sí)
+    :Denegar con 403;
+    stop
+  endif
+  :Usar inicio y fin del paseo;
+else (no)
+  if (¿Sin permiso de ubicación?) then (sí)
+    :Devolver metadatos sin puntos\ny canViewRoute falso;
+    stop
+  endif
+  :Usar inicio y hora actual;
+  if (¿Sin permiso de historial?) then (sí)
+    :Recortar por aceptación, vigencia\ny franja diaria de ubicación;
+  endif
+endif
+:Seleccionar puntos del collar en el intervalo;
+:Excluir horas ambiguas y ordenar por fecha e ID;
+:Devolver ruta, incluso si está vacía;
+stop
+@enduml
