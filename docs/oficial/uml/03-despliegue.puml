@@ -1,0 +1,28 @@
+@startuml
+node "Equipo del usuario" as Browser <<device>> {
+  node "Navegador" as Web <<executionEnvironment>> {
+    artifact "HTML, JavaScript y CSS" as Assets
+  }
+}
+node "Rastreador" as Tracker <<device>>
+node "Servicio de aplicación" as Host {
+  node "Contenedor Docker" as Container <<executionEnvironment>> {
+    node "JRE 21" as Java <<executionEnvironment>> {
+      artifact "/app/app.jar" as JAR
+    }
+  }
+}
+node "Servicio de datos" as Storage {
+  node "PostgreSQL con PostGIS" as DB <<executionEnvironment>>
+}
+node "Correo" as Mail
+node "Twilio" as SMS
+node "Nominatim" as Geo
+
+Web -- Container : HTTP y WebSocket\n8080 interno
+Tracker -- Container : TCP 5000
+Container -- DB : JDBC
+Container -- Mail : SMTP o HTTPS
+Container -- SMS : HTTPS
+Container -- Geo : HTTPS
+@enduml

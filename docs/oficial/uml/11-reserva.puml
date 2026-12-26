@@ -1,0 +1,39 @@
+@startuml
+hide footbox
+actor "Dueño" as D
+participant "Reservas" as R
+database "PostgreSQL" as DB
+participant "Acceso a ficha" as A
+actor "Paseador" as P
+D -> R : Crear reserva con mascota
+R -> DB : Guardar PENDING
+opt Cotización
+  P -> R : Proponer tarifa
+  R -> DB : Guardar NEGOTIATING
+end
+D -> R : Aceptar
+R -> DB : Bloquear y registrar ownerConfirmedAt
+P -> R : Iniciar reserva aceptada
+R -> DB : Bloquear solicitud y mascota
+alt Otro paseo en curso
+  R --> P : 409
+else Mascota libre
+  R -> DB : Crear paseo y marcar ambos IN_PROGRESS
+  R --> P : ID del paseo
+  P -> A : GET /walk-requests/{id}/pet
+  A -> DB : Comprobar asignación, estado y confirmación
+  alt Dentro de la ventana autorizada
+    A -> DB : Última posición del collar en la ventana
+    A --> P : 200 con ficha y vencimiento
+  else Fuera de la ventana o sin permiso
+    A --> P : 403
+  end
+  alt Cancelación
+    D -> R : Cancelar la reserva
+    R -> DB : Marcar ambos CANCELLED
+  else Finalización
+    P -> R : Completar el paseo
+    R -> DB : Marcar ambos COMPLETED
+  end
+end
+@enduml

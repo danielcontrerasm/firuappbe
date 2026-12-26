@@ -1,0 +1,30 @@
+@startuml
+start
+:Incidencia «El mapa no se actualiza»;
+:Identificar mascota, instante y origen esperado;
+if (¿Se espera el teléfono del paseador?) then (sí)
+  :Comprobar reserva y paseo en curso;
+  :Verificar permiso del navegador\ny POST de posiciones;
+  :Contrastar GET de posiciones con el mapa;
+  stop
+else (collar)
+  :Validar acceso, ventana temporal\ny asociación del terminal;
+endif
+if (¿Llegan tramas del dispositivo?) then (sí)
+  :Comparar variaciones de contadores GPS\ndurante el mismo período;
+else (no)
+  :Revisar conectividad y puerto TCP;
+  stop
+endif
+if (¿Aumentan fallos o descartes?) then (sí)
+  :Examinar colas, conexiones Hikari\ny errores de persistencia;
+else (no)
+  if (¿Aumentan rechazos?) then (sí)
+    :Contrastar hora, señal, coordenadas,\nterminal y último punto registrado;
+  else (no)
+    :Contrastar hora persistida, rango,\npermisos y actualización del cliente;
+  endif
+endif
+:Validar otro punto autorizado de extremo a extremo;
+stop
+@enduml

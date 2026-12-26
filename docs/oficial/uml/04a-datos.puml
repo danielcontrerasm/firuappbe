@@ -1,0 +1,85 @@
+@startuml
+entity "users" as U {
+  * id : bigint <<PK>>
+  --
+  * email
+  * email_verified
+  role
+  plan
+}
+entity "email_verification_token" as Token {
+  * id : bigint <<PK>>
+  --
+  * user_id <<FK, UQ>>
+  * token_hash <<UQ>>
+  * expires_at
+}
+entity "pet" as Pet {
+  * id : bigint <<PK>>
+  --
+  owner_id <<FK>>
+  name
+  status
+  imei
+  terminal_id
+}
+entity "pet_authorized_users" as Share {
+  * id : bigint <<PK>>
+  --
+  * pet_id <<FK>>
+  * user_id <<FK>>
+  created_at
+}
+entity "temporary_pet_access" as Grant {
+  * id : bigint <<PK>>
+  --
+  * pet_id <<FK>>
+  * user_id <<FK>>
+  * starts_at
+  * expires_at
+  accepted_at
+  revoked_at
+  recurring
+  can_view_location
+  can_view_history
+  can_view_alerts
+}
+entity "location" as Fix {
+  * id : bigint <<PK>>
+  --
+  pet_id <<FK>>
+  * latitude
+  * longitude
+  timestamp
+  * tracker_recorded
+  battery_percent
+}
+entity "geofence" as Fence {
+  * id : bigint <<PK>>
+  --
+  pet_id <<FK>>
+  type
+  * enabled
+  center_lat
+  center_lng
+  radius_meters
+  polygon
+}
+entity "alert" as Alert {
+  * id : bigint <<PK>>
+  --
+  pet_id <<FK>>
+  alert_type
+  status
+  created_at
+}
+U ||--o| Token
+U |o--o{ Pet : owner_id
+U ||--o{ Share
+U ||--o{ Grant
+Pet ||--o{ Share
+Pet ||--o{ Grant
+Pet |o--o{ Fix
+Pet |o--o{ Fence
+Pet |o--o{ Alert
+@enduml

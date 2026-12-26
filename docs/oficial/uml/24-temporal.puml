@@ -1,0 +1,25 @@
+@startuml
+state "Pendiente de aceptación" as SinAceptar
+state "Aceptada, fuera de horario" as Espera
+state "Vigente" as Visible
+state "Revocada" as Revocada
+state "Expirada" as Expirada
+[*] --> SinAceptar : POST del dueño o ADMIN
+SinAceptar --> Espera : aceptar antes del turno
+SinAceptar --> Visible : aceptar dentro del turno
+Espera --> Visible : comienza la franja
+Visible --> Espera : termina la franja diaria
+SinAceptar --> Revocada : revocar
+Espera --> Revocada : revocar
+Visible --> Revocada : revocar
+SinAceptar --> Expirada : vence
+Espera --> Expirada : vence
+Visible --> Expirada : vence
+Revocada --> [*]
+Expirada --> [*]
+note right of Visible
+  Estado calculado por concesión.
+  Comprobar además el permiso
+  de la operación solicitada.
+end note
+@enduml

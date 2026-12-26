@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Comprueba FIR-API y FIR-DB desde el repositorio, sin arrancar Spring.
+
+Python 3.9+. Dependencias de la comprobación
+    python3 -m pip install openapi-spec-validator==0.7.2 openapi-schema-validator==0.6.3
+La extracción estática cubre las convenciones de los controladores y entidades
+actuales. Una anotación nueva puede requerir ampliar el lector.
+"""
+import json
+import re
+import sys
+from collections import Counter, defaultdict, namedtuple
+from pathlib import Path
+
+from openapi_schema_validator import OAS30ReadValidator, OAS30WriteValidator
+from openapi_spec_validator import validate
+from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
+
+BASE = Path(__file__).resolve().parent
+JAVA = BASE.parents[1] / "src/main/java/com/example/pettracker"
+JSON = "application/json"
+FORM = "multipart/form-data"
+METHOD = re.compile(
+    r"@(Get|Post|Put|Delete|Patch)Mapping\b(?:\(([^)]*)\))?\s*"
+    r"(?:@[^\n]+\s*)*public\s+([\w.<> ,?\[\]]+?)\s+(\w+)\((.*?)\)\s*(?:throws [^{]*)?\{",
+    re.S,
+)
+PARAM = re.compile(
+    r"@(PathVariable|RequestParam|RequestPart|RequestBody)\b(?:\(([^)]*)\))?\s+([\w.]+)\s+(\w+)"
+)
+TYPES = {"Long": ("integer", "int64"), "int": ("integer", "int32"),
+         "String": ("string", None), "LocalDate": ("string", "date")}
+Handler = namedtuple("Handler", "controller name result mapping arguments")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def compare(label, expected, actual):
+    missing, extra = set(expected) - set(actual), set(actual) - set(expected)
+    require(not missing and not extra, f"{label}. Faltan {sorted(missing)}. Sobran {sorted(extra)}.")
+
+
+def routes():
+    found = defaultdict(list)
+    for file in sorted((JAVA / "controller").glob("*Controller.java")):
+        source = file.read_text(encoding="utf-8")
+        prefix = re.search(r'@RequestMapping\("([^"]*)"', source)
+        constants = dict(re.findall(r"static final int (\w+)\s*=\s*(\d+)", source))
+        matches = METHOD.findall(source)
+        require(len(matches) == len(re.findall(r"@(?:Get|Post|Put|Delete|Patch)Mapping\b", source)),
+                f"{file.name} contiene una firma HTTP sin interpretar.")
+        for verb, mapping, result, name, args in matches:
+            path = re.match(r'\s*(?:(?:path|value)\s*=\s*)?"([^"]*)"', mapping)
+            url = (prefix[1] if prefix else "") + (path[1] if path else "")
+            for key, value in constants.items():
+                args = re.sub(r'""\s*\+\s*' + key + r'\b', f'"{value}"', args)
+            params = PARAM.findall(args)
+            require(len(params) == len(re.findall(r"@(?:PathVariable|Request\w+)\b", args)),
+                    f"Parámetro sin interpretar en {file.stem}.{name}.")
+            found[verb.upper(), url].append(Handler(file.stem, name, result, mapping, params))
+    return found
+
+
+def parameters(label, handlers, operation):
+    expected = {}
+    parts = {}
+    content = operation.get("requestBody", {}).get("content", {})
+    media = set()
+    views = {}
+    for handler in handlers:
+        view = re.search(r'params\s*=\s*"([^"]+)"', handler.mapping)
+        if view:
+            item = re.search(r"List<(\w+)>", handler.result)
+            require(item, f"{label} debe devolver una lista para {view[1]}.")
+            views[view[1]] = item[1]
+        for annotation, options, java_type, field in handler.arguments:
+            alias = re.search(r'^(?:(?:value|name)\s*=\s*)?"([^"]+)"', options.strip())
+            name = alias[1] if alias else field
+            default = re.search(r'defaultValue\s*=\s*"([^"]*)"', options)
+            required = not default and not re.search(r'required\s*=\s*false', options)
+            if annotation == "RequestBody":
+                media.add(JSON)
+                if len(handlers) > 1:
+                    require("APPLICATION_JSON_VALUE" in handler.mapping,
+                            f"{label} {handler.name} debe aceptar JSON.")
+                require(operation.get("requestBody", {}).get("required", False) == required,
+                        f"{label} requiere revisar la obligatoriedad del cuerpo.")
+            elif annotation == "RequestPart":
+                require("MULTIPART_FORM_DATA_VALUE" in handler.mapping,
+                        f"{label} {handler.name} debe aceptar multipart.")
+                media.add(FORM)
+                parts[name] = (java_type, required)
+            else:
+                location = "path" if annotation == "PathVariable" else "query"
+                value = default[1] if default else None
+                if default and java_type == "int":
+                    value = int(value)
+                definition = (required, *TYPES[java_type], value)
+                require(expected.setdefault((location, name), definition) == definition,
+                        f"{label} difiere entre variantes en el parámetro {name}.")
+
+    compare(f"{label} tipos de contenido", media, content)
+    if parts:
+        multipart = content[FORM]["schema"]
+        fields = multipart["properties"]
+        compare(f"{label} partes", parts, fields)
+        compare(f"{label} partes obligatorias", [n for n, (_, req) in parts.items() if req],
+                multipart.get("required", []))
+        for name, (java_type, _) in parts.items():
+            if java_type == "MultipartFile":
+                require(fields[name].get("format") == "binary", f"{label} {name} debe ser binario.")
+            else:
+                require(fields[name].get("$ref") == f"#/components/schemas/{java_type}" and
+                        fields[name] == content[JSON]["schema"] and
+                        content[FORM]["encoding"][name]["contentType"] == JSON,
+                        f"{label} la parte {name} debe compartir el esquema JSON.")
+
+    params = {(p["in"], p["name"]): p for p in operation.get("parameters", [])}
+    if views:
+        compare(f"{label} variantes Spring", ["!view", "view=compact"], views)
+        expected["query", "view"] = (False, "string", None, None)
+        require(params["query", "view"]["schema"].get("enum") == ["compact"],
+                f"{label} valor de view incorrecto.")
+        variants = operation["responses"]["200"]["content"][JSON]["schema"]["anyOf"]
+        compare(f"{label} variantes de salida", views.values(),
+                [v["items"]["$ref"].split("/")[-1] for v in variants])
+    compare(f"{label} parámetros", expected, params)
+    for key, param in params.items():
+        schema = param["schema"]
+        actual = (param.get("required", False), schema["type"], schema.get("format"), schema.get("default"))
+        require(expected[key] == actual, f"{label} {key}. Java {expected[key]}, OpenAPI {actual}.")
+    return views.get("view=compact")
+
+
+def examples(spec, operations, compact):
+    # evolve conserva el documento raíz para resolver las referencias locales.
+    read = OAS30ReadValidator(spec, format_checker=OAS30ReadValidator.FORMAT_CHECKER)
+    write = OAS30WriteValidator(spec, format_checker=OAS30WriteValidator.FORMAT_CHECKER)
+    counts = Counter()
+    for route, op in operations.items():
+        bodies = [("solicitud", op.get("requestBody", {})), *op["responses"].items()]
+        for code, body in bodies:
+            validator = write if code == "solicitud" else read
+            for mime, obj in body.get("content", {}).items():
+                samples = {name: entry["value"] for name, entry in obj.get("examples", {}).items()}
+                if "example" in obj:
+                    samples["example"] = obj["example"]
+                for name, sample in samples.items():
+                    schema = obj["schema"]
+                    if name == "compact" and compact[route]:
+                        schema = next(v for v in schema["anyOf"]
+                                      if v["items"]["$ref"].endswith("/" + compact[route]))
+                    error = next(validator.evolve(schema=schema).iter_errors(sample), None)
+                    if error:
+                        raise ValueError(f"{route} {code} {mime} {name} {error.json_path} {error.message}")
+                    counts["solicitudes" if validator is write else "respuestas"] += 1
+    require(len(counts) == 2, "Faltan ejemplos de solicitud o respuesta.")
+    return counts
+
+
+def verify_api():
+    spec = json.loads((BASE / "openapi.json").read_text(encoding="utf-8"))
+    require(spec["openapi"] == "3.0.3", "La edición FIR-API usa OpenAPI 3.0.3.")
+    validate(spec)
+    operations = {(verb.upper(), path): op for path, item in spec["paths"].items()
+                  for verb, op in item.items() if verb in ("get", "post", "put", "delete", "patch", "head", "options", "trace")}
+    catalogue = (BASE.parent / "catalogo-requisitos.md").read_text(encoding="utf-8")
+    codes = set(re.findall(r"^\|\s*(RF-[A-Z]+-\d+)\s*\|", catalogue, re.M))
+    java = routes()
+    compare("Operaciones HTTP", java, operations)
+    used, compact, observations = set(), {}, Counter()
+    for key, handlers in java.items():
+        label, op = " ".join(key), operations[key]
+        compare(f"{label} controlador", [h.controller for h in handlers], [op["x-controlador"]])
+        compare(f"{label} métodos", [h.name for h in handlers], op["x-metodos"])
+        rf = set(op["x-requisitos"])
+        require(rf and rf <= codes, f"{label} sin RF o con referencias ausentes {sorted(rf - codes)}.")
+        used.update(rf)
+        compact[key] = parameters(label, handlers, op)
+        observed = op.get("x-prueba-local", {})
+        require(set(observed) <= set(op["responses"]), f"{label} contiene estados sin documentar.")
+        require(all(type(n) is int and n > 0 for n in observed.values()),
+                f"{label} contiene recuentos de prueba inválidos.")
+        require(any(status.startswith("2") for status in observed),
+                f"{label} sin una respuesta exitosa en la muestra de la edición.")
+        observations.update(observed)
+    totals = examples(spec, operations, compact)
+    print(f"FIR-API · {len(java)} operaciones, {sum(map(len, java.values()))} métodos Java, "
+          f"{len(used)} RF, ejemplos de {totals['solicitudes']} solicitudes y {totals['respuestas']} respuestas. "
+          f"Muestra registrada de {sum(observations.values())} intercambios.")
+
+
+def snake(name):
+    return re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower()
+
+
+def verify_database():
+    dictionary = (BASE / "diccionario.md").read_text(encoding="utf-8")
+    sections = re.split(r"^## (\w+)$", dictionary, flags=re.M)
+    documented = dict(zip(sections[1::2], sections[2::2]))
+    require(len(documented) == len(sections[1::2]), "Tabla duplicada en el diccionario.")
+    entities = {}
+    for file in sorted((JAVA / "entity").glob("*.java")):
+        source = file.read_text(encoding="utf-8")
+        if "@Entity" not in source:
+            continue
+        explicit = re.search(r'@Table\(\s*name\s*=\s*"(\w+)"', source)
+        table = explicit[1] if explicit else snake(file.stem)
+        fields, start = [], 0
+        for m in re.finditer(r"private\s+[\w.\[\]]+\s+(\w+)\s*[=;]", source):
+            annotations, start = source[start:m.start()], m.end()
+            column = re.search(r'@(?:Join)?Column\([^)]*?name\s*=\s*"(\w+)"', annotations)
+            suffix = "_id" if re.search(r"@(?:ManyToOne|OneToOne)\b", annotations) else ""
+            fields.append(column[1] if column else snake(m[1]) + suffix)
+        entities[table] = fields
+    compare("Tablas del diccionario", entities, documented)
+    for table, fields in entities.items():
+        rows = re.findall(r"^\| `(\w+)` \|", documented[table], re.M)
+        compare(f"Columnas de {table}", fields, rows)
+        require(len(rows) == len(set(rows)), f"Columna duplicada en {table}.")
+    print(f"FIR-DB · {len(entities)} tablas y {sum(map(len, entities.values()))} columnas JPA.")
+
+
+if __name__ == "__main__":
+    try:
+        verify_api()
+        verify_database()
+    except (OpenAPIValidationError, ValueError, KeyError, OSError, StopIteration) as error:
+        sys.exit(f"Falló la comprobación de contratos. {error}")

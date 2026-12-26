@@ -1,0 +1,37 @@
+@startuml
+hide footbox
+actor "Persona" as User
+participant "API de cuentas" as API
+participant "Verificación" as Verify
+database "PostgreSQL" as BD
+participant "Correo" as Mail
+User -> API : POST /api/auth/register
+API -> BD : Buscar correo normalizado
+alt Correo ya registrado
+  API --> User : 400
+else Alta nueva
+  API -> BD : Guardar usuario sin verificar
+  API -> Verify : Enviar enlace
+  Verify -> BD : Sustituir token por hash y caducidad (24 h)
+  Verify -> Mail : Solicitar envío
+  Mail --> Verify : Resultado de envío
+  Verify --> API : emailSent
+  API --> User : 201 y resultado del envío
+  opt El usuario solicita otro enlace
+    User -> API : POST /api/auth/resend-verification
+    API -> Verify : Reemplazar token e intentar envío
+    API --> User : 200 y resultado
+  end
+  User -> API : GET /api/auth/verify-email?token=…
+  API -> Verify : Verificar enlace
+  Verify -> BD : Comprobar hash y vigencia
+  alt Token válido
+    Verify -> BD : Verificar cuenta y consumir token
+    API --> User : 200
+    User -> API : POST /api/auth/login
+    API --> User : JWT si las credenciales son válidas
+  else Token inválido o vencido
+    API --> User : 400
+  end
+end
+@enduml

@@ -322,7 +322,7 @@ PostGIS is used for polygon geofences and spatial operations. This schema includ
 
 ## API surface
 
-The [API matrix](docs/matriz-trazabilidad-api.md) maps each HTTP operation to its requirements. All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
+The [OpenAPI contract](docs/oficial/openapi.json) and [FIR-API reference](docs/oficial/FiruApp-API.pdf) cover the 88 HTTP operations in revision [`ae182f1`](https://github.com/danielcontrerasm/firuappbe/tree/ae182f1), including requirement IDs, request bodies, permissions and responses. For subsequent changes, see [authentication](#public-and-authentication) and [search groups](#lost-pet-search-groups), including the optional `Prefer` header and latest chat page. The [earlier API matrix](docs/matriz-trazabilidad-api.md) covers the 87 operations in its original baseline. All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
 
 ### Public and authentication
 
@@ -890,6 +890,7 @@ docs/
 
 ## Related documentation
 
+- [FiruApp engineering publications in Spanish](docs/oficial/README.md) including [FIR-DB](docs/oficial/FiruApp-Base-de-datos.pdf), the [data dictionary](docs/oficial/diccionario.md) and the [FIR-API integration guide](docs/oficial/api.md)
 - [Functional review notes](REVISION_FUNCIONALIDADES.md)
 - [Plans and limits](docs/planes-y-limites.md)
 - [Code review work plan by functionality](docs/plan-revision-codigo.md)
