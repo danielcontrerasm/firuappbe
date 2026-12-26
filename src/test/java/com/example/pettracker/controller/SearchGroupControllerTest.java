@@ -124,6 +124,14 @@ class SearchGroupControllerTest {
                         jsonPath("$[1].canManageMembers").value(false));
     }
 
+    @Test
+    void extremeCandidateOffsetIsRejectedBeforeCallingTheRepository() throws Exception {
+        user.setRole(User.Role.ADMIN);
+        mvc.perform(get("/api/search-groups/{id}/member-candidates", GROUP_ID)
+                        .param("q", "Jo").param("page", "2147483647").principal(authentication))
+                .andExpect(status().isBadRequest());
+    }
+
     private ResultActions join() throws Exception {
         return mvc.perform(post("/api/search-groups/{id}/join", GROUP_ID).principal(authentication)
                 .accept(MediaType.APPLICATION_JSON));

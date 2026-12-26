@@ -2,18 +2,18 @@ package com.example.pettracker.service;
 
 import com.example.pettracker.dto.SearchGroupMessageDto;
 import com.example.pettracker.dto.SearchGroupMessageRequest;
-import com.example.pettracker.entity.Pet;
 import com.example.pettracker.entity.SearchGroup;
 import com.example.pettracker.entity.SearchGroupMessage;
 import com.example.pettracker.entity.User;
-import com.example.pettracker.entity.Volunteer;
 import com.example.pettracker.repository.SearchGroupMessageRepository;
 import com.example.pettracker.repository.SearchGroupRepository;
-import com.example.pettracker.repository.VolunteerRepository;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -21,137 +21,110 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+@Slf4j
 @Service
+@RequiredArgsConstructor
 public class SearchGroupChatService {
 
     private static final int DEFAULT_PAGE_SIZE = 50;
     private static final int MAX_PAGE_SIZE = 200;
+    private static final int MAX_BODY_LENGTH = 2000;
+    private static final Sort CHRONOLOGICAL = Sort.by("createdAt", "id");
 
     private final SearchGroupMessageRepository messageRepository;
     private final SearchGroupRepository searchGroupRepository;
-    private final VolunteerRepository volunteerRepository;
     private final CurrentUserService currentUserService;
 
-    public SearchGroupChatService(
-            SearchGroupMessageRepository messageRepository,
-            SearchGroupRepository searchGroupRepository,
-            VolunteerRepository volunteerRepository,
-            CurrentUserService currentUserService) {
-        this.messageRepository = messageRepository;
-        this.searchGroupRepository = searchGroupRepository;
-        this.volunteerRepository = volunteerRepository;
-        this.currentUserService = currentUserService;
-    }
-
-    // REVIEWED
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<SearchGroupMessageDto> listMessages(
             Authentication authentication,
             Long searchGroupId,
             int page,
             int size) {
-        requireChatAccess(currentUserService.require(authentication), findGroup(searchGroupId));
-        return readMessages(searchGroupId, PageRequest.of(Math.max(page, 0), pageSize(size)));
+        requireChatAccess(currentUserService.require(authentication), searchGroupId);
+        return readMessages(searchGroupId, Math.max(page, 0), pageSize(size));
     }
 
-    // REVIEWED
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public MessagePage listLatestMessages(Authentication authentication, Long searchGroupId, int size) {
-        requireChatAccess(currentUserService.require(authentication), findGroup(searchGroupId));
+        requireChatAccess(currentUserService.require(authentication), searchGroupId);
 
         int pageSize = pageSize(size);
         long count = messageRepository.countBySearchGroupId(searchGroupId);
-        int page = Math.toIntExact(Math.max(0, count - 1) / pageSize);
-        List<SearchGroupMessageDto> messages = count == 0
-                ? List.of()
-                : readMessages(searchGroupId, PageRequest.of(page, pageSize));
-        return new MessagePage(page, messages);
+        if (count == 0) {
+            return new MessagePage(0, List.of());
+        }
+        // Fetch only the last (possibly partial) page without walking a deep OFFSET.
+        int page = Math.toIntExact((count - 1) / pageSize);
+        int rows = (int) ((count - 1) % pageSize) + 1;
+        List<SearchGroupMessageDto> newest = messageRepository.findMessages(
+                searchGroupId, PageRequest.of(0, rows, CHRONOLOGICAL.descending()));
+        return new MessagePage(page, newest.reversed());
     }
 
     public record MessagePage(int page, List<SearchGroupMessageDto> messages) {
     }
 
-    // REVIEWED
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public SearchGroupMessageDto addMessage(
             Authentication authentication,
             Long searchGroupId,
             SearchGroupMessageRequest request) {
         User current = currentUserService.require(authentication);
-        SearchGroup group = searchGroupRepository.findByIdForUpdate(searchGroupId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Search group not found"));
-        requireChatAccess(current, group);
-        if (SearchGroup.STATUS_CLOSED.equalsIgnoreCase(group.getStatus())) {
+        long started = System.nanoTime();
+        messageRepository.lockGroupForSend(searchGroupId).orElseThrow(this::groupNotFound);
+        log.debug("Group chat lock acquired durationMs={}", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        // A separate statement sees membership changes committed while waiting for the lock.
+        String status = requireChatAccess(current, searchGroupId);
+        if (SearchGroup.STATUS_CLOSED.equalsIgnoreCase(status)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This search group is closed");
         }
 
-        if (request == null || request.body() == null || request.body().isBlank()) {
-            throw new RuntimeException("Message body is required");
-        }
-        String body = request.body().trim();
-        if (body.length() > 2000) {
-            throw new RuntimeException("Message body cannot exceed 2000 characters");
-        }
-
+        String body = validateBody(request);
         SearchGroupMessage message = messageRepository.save(SearchGroupMessage.builder()
-                .searchGroup(group)
+                .searchGroup(searchGroupRepository.getReferenceById(searchGroupId))
                 .sender(current)
                 .body(body)
                 .createdAt(Instant.now())
                 .build());
-        return toDto(message);
+        return new SearchGroupMessageDto(message.getId(), searchGroupId, current.getId(),
+                current.getName(), message.getBody(), message.getCreatedAt());
     }
 
-    // REVIEWED
-    private SearchGroup findGroup(Long searchGroupId) {
-        return searchGroupRepository.findById(searchGroupId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Search group not found"));
-    }
-
-    // REVIEWED
-    private void requireChatAccess(User current, SearchGroup group) {
-        if (current.getRole() == User.Role.ADMIN) {
-            return;
+    private String validateBody(SearchGroupMessageRequest request) {
+        if (request == null || request.body() == null || request.body().indexOf('\0') >= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A valid message body is required");
         }
-
-        boolean creator = group.getCreatedBy() != null
-                && current.getId().equals(group.getCreatedBy().getId());
-        Pet pet = group.getPet();
-        boolean petOwner = pet != null
-                && pet.getOwner() != null
-                && current.getId().equals(pet.getOwner().getId());
-        Volunteer membership = volunteerRepository.findByUserIdAndSearchGroupId(current.getId(), group.getId());
-        boolean activeMember = membership != null && Boolean.TRUE.equals(membership.getActive())
-                && !Boolean.TRUE.equals(membership.getRevoked());
-
-        if (!creator && !petOwner && !activeMember) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Search group not found");
+        String body = request.body().trim();
+        if (body.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message body is required");
         }
+        if (body.length() > MAX_BODY_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message body cannot exceed 2000 characters");
+        }
+        return body;
     }
 
-    // REVIEWED
+    private String requireChatAccess(User current, Long searchGroupId) {
+        return messageRepository.findAccessibleStatus(searchGroupId, current.getId(), User.Role.ADMIN)
+                .orElseThrow(this::groupNotFound);
+    }
+
+    private ResponseStatusException groupNotFound() {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "Search group not found");
+    }
+
     private int pageSize(int size) {
         return size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
     }
 
-    // REVIEWED
-    private List<SearchGroupMessageDto> readMessages(Long searchGroupId, Pageable pageable) {
-        return messageRepository.findBySearchGroupIdOrderByCreatedAtAscIdAsc(searchGroupId, pageable)
-                .stream()
-                .map(this::toDto)
-                .toList();
-    }
-
-    // REVIEWED
-    private SearchGroupMessageDto toDto(SearchGroupMessage message) {
-        User sender = message.getSender();
-        SearchGroup group = message.getSearchGroup();
-        return new SearchGroupMessageDto(
-                message.getId(),
-                group == null ? null : group.getId(),
-                sender == null ? null : sender.getId(),
-                sender == null ? null : sender.getName(),
-                message.getBody(),
-                message.getCreatedAt());
+    private List<SearchGroupMessageDto> readMessages(Long searchGroupId, int page, int size) {
+        PageRequest request = PageRequest.of(page, size, CHRONOLOGICAL);
+        if (request.getOffset() > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message page is out of range");
+        }
+        List<SearchGroupMessageDto> messages = messageRepository.findMessages(searchGroupId, request);
+        log.debug("Group chat history page={} size={} rows={}", page, size, messages.size());
+        return messages;
     }
 }

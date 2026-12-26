@@ -1,5 +1,6 @@
 package com.example.pettracker.controller;
 
+import com.example.pettracker.dto.SearchGroupCard;
 import com.example.pettracker.dto.SearchGroupCreateRequest;
 import com.example.pettracker.dto.SearchGroupCreationCommand;
 import com.example.pettracker.dto.SearchGroupDto;
@@ -7,6 +8,7 @@ import com.example.pettracker.dto.SearchGroupRejoinOptionDto;
 import com.example.pettracker.dto.SearchGroupUpdateRequest;
 import com.example.pettracker.dto.JoinSearchGroupResponse;
 import com.example.pettracker.dto.VolunteerCandidateDto;
+import com.example.pettracker.dto.VolunteerCard;
 import com.example.pettracker.dto.VolunteerDto;
 import com.example.pettracker.dto.VolunteerRejoinRequestDto;
 import com.example.pettracker.entity.Pet;
@@ -36,6 +38,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -46,6 +49,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/search-groups")
 public class SearchGroupController {
+    private static final String MINIMAL = "return=minimal";
     private static final int DEFAULT_PAGE_SIZE = 50;
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_CANDIDATE_PAGE_SIZE = 20;
@@ -75,8 +79,11 @@ public class SearchGroupController {
     // REVIEWED
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     @Transactional
-    public ResponseEntity<SearchGroupDto> create(@RequestBody SearchGroupCreateRequest request, Authentication authentication) {
-        return createSearchGroup(request, null, authentication);
+    public ResponseEntity<SearchGroupDto> create(
+            @RequestBody SearchGroupCreateRequest request,
+            @RequestHeader(value = "Prefer", required = false) String prefer,
+            Authentication authentication) {
+        return createSearchGroup(request, null, prefer, authentication);
     }
 
     // REVIEWED
@@ -85,17 +92,19 @@ public class SearchGroupController {
     public ResponseEntity<SearchGroupDto> createWithImage(
             @RequestPart("group") SearchGroupCreateRequest request,
             @RequestPart(value = "image", required = false) MultipartFile image,
+            @RequestHeader(value = "Prefer", required = false) String prefer,
             Authentication authentication) {
-        return createSearchGroup(request, image, authentication);
+        return createSearchGroup(request, image, prefer, authentication);
     }
 
     // REVIEWED
     private ResponseEntity<SearchGroupDto> createSearchGroup(
             SearchGroupCreateRequest request,
             MultipartFile image,
+            String prefer,
             Authentication authentication) {
         if (request == null || request.petId() == null) {
-            throw new RuntimeException("petId is required");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "petId is required");
         }
         User user = currentUserService.require(authentication);
         Pet pet = petService.findById(request.petId());
@@ -122,43 +131,58 @@ public class SearchGroupController {
                                 user.getRole() == User.Role.ADMIN ? request.volunteerUserIds() : List.of(),
                                 request.whatsappGroupLink(),
                                 image));
+        if (MINIMAL.equalsIgnoreCase(prefer)) {
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .header(HttpHeaders.LOCATION, "/api/search-groups/" + saved.getId())
+                    .header("Preference-Applied", MINIMAL).build();
+        }
         return ResponseEntity.status(HttpStatus.CREATED).body(searchGroupMapper.toDto(saved, user));
     }
 
     // REVIEWED
     @PutMapping(path = "/{searchGroupId}", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Transactional
-    public SearchGroupDto update(
+    public ResponseEntity<SearchGroupDto> update(
             @PathVariable Long searchGroupId,
             @RequestBody SearchGroupUpdateRequest request,
+            @RequestHeader(value = "Prefer", required = false) String prefer,
             Authentication authentication) {
         User user = currentUserService.require(authentication);
         SearchGroup updated = volunteerService.updateSearchGroup(searchGroupId, user, request);
-        return searchGroupMapper.toDto(updated, user);
+        return updateResponse(updated, user, prefer);
     }
 
     // REVIEWED
     @PutMapping(path = "/{searchGroupId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Transactional
-    public SearchGroupDto updateWithImage(
+    public ResponseEntity<SearchGroupDto> updateWithImage(
             @PathVariable Long searchGroupId,
             @RequestPart("group") SearchGroupUpdateRequest request,
             @RequestPart(value = "image", required = false) MultipartFile image,
+            @RequestHeader(value = "Prefer", required = false) String prefer,
             Authentication authentication) {
         User user = currentUserService.require(authentication);
         SearchGroup updated = volunteerService.updateSearchGroup(searchGroupId, user, request, image);
-        return searchGroupMapper.toDto(updated, user);
+        return updateResponse(updated, user, prefer);
     }
 
     // REVIEWED
     @PostMapping("/{searchGroupId}/close")
     @Transactional
-    public SearchGroupDto close(
+    public ResponseEntity<SearchGroupDto> close(
             @PathVariable Long searchGroupId,
+            @RequestHeader(value = "Prefer", required = false) String prefer,
             Authentication authentication) {
         User user = currentUserService.require(authentication);
         SearchGroup closed = volunteerService.closeSearchGroup(searchGroupId, user);
-        return searchGroupMapper.toDto(closed, user);
+        return updateResponse(closed, user, prefer);
+    }
+
+    private ResponseEntity<SearchGroupDto> updateResponse(SearchGroup group, User viewer, String prefer) {
+        if (MINIMAL.equalsIgnoreCase(prefer)) {
+            return ResponseEntity.noContent().header("Preference-Applied", MINIMAL).build();
+        }
+        return ResponseEntity.ok(searchGroupMapper.toDto(group, viewer));
     }
 
     // REVIEWED
@@ -203,6 +227,15 @@ public class SearchGroupController {
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         "inline; filename=\"" + image.fileNameOrDefault() + "\"")
                 .body(image.data());
+    }
+
+    @GetMapping(params = "view=compact")
+    public List<SearchGroupCard> cards(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "" + DEFAULT_PAGE_SIZE) int size,
+            Authentication authentication) {
+        User viewer = currentUserService.require(authentication);
+        return searchGroupRepository.findCards(viewer.getId(), User.Role.ADMIN, pageRequest(page, size));
     }
 
     // REVIEWED
@@ -288,9 +321,15 @@ public class SearchGroupController {
     @GetMapping("/{searchGroupId}/rejoin-requests")
     public List<VolunteerRejoinRequestDto> pendingRejoinRequests(
             @PathVariable Long searchGroupId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
             Authentication authentication) {
+        // Preserve the full list for clients that have not opted into pagination.
+        Pageable pageable = page == null && size == null ? Pageable.unpaged()
+                : pageRequest(page == null ? 0 : page, size == null ? DEFAULT_PAGE_SIZE : size)
+                        .withSort(Sort.unsorted());
         return volunteerService.listPendingRejoinRequests(
-                searchGroupId, currentUserService.require(authentication));
+                searchGroupId, currentUserService.require(authentication), pageable);
     }
 
     // REVIEWED
@@ -357,20 +396,18 @@ public class SearchGroupController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "" + DEFAULT_PAGE_SIZE) int size,
             Authentication authentication) {
-        User user = currentUserService.require(authentication);
-        SearchGroup group = searchGroupRepository.findById(searchGroupId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Search group not found"));
-        if (!volunteerService.canAccessSearchGroup(user, group)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Search group not found");
-        }
-        boolean owner = group.getPet() != null && group.getPet().getOwner() != null
-                && user.getId().equals(group.getPet().getOwner().getId());
-        if (user.getRole() != User.Role.ADMIN && !owner) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the group owner or an admin can view members");
-        }
-        return volunteerService.getActiveVolunteersForGroup(searchGroupId, pageRequest(page, size)).stream()
-                .map(searchGroupMapper::toDto)
-                .toList();
+        return volunteerService.roster(searchGroupId, currentUserService.require(authentication),
+                pageRequest(page, size));
+    }
+
+    @GetMapping(value = "/{searchGroupId}/volunteers", params = "view=compact")
+    public List<VolunteerCard> volunteerCards(
+            @PathVariable Long searchGroupId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "" + DEFAULT_PAGE_SIZE) int size,
+            Authentication authentication) {
+        return volunteerService.rosterCards(searchGroupId, currentUserService.require(authentication),
+                pageRequest(page, size));
     }
 
     // REVIEWED
@@ -400,14 +437,15 @@ public class SearchGroupController {
     private PageRequest pageRequest(int page, int size) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
+        if ((long) safePage * safeSize > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Group page is out of range");
+        }
         return PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "id"));
     }
 
     // REVIEWED
     private Pageable candidatePageRequest(int page, int size) {
-        int safePage = Math.max(page, 0);
-        int safeSize = Math.max(1, Math.min(size, MAX_CANDIDATE_PAGE_SIZE));
-        return PageRequest.of(safePage, safeSize, Sort.by("name").ascending().and(Sort.by("email").ascending()));
+        return pageRequest(page, Math.min(size, MAX_CANDIDATE_PAGE_SIZE)).withSort(Sort.by("name", "email"));
     }
 
 }

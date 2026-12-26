@@ -23,22 +23,45 @@ async function openApp(handleRequest) {
     return app;
 }
 
-function mountGroupChat(app) {
+function mountGroupPanel(app, attribute) {
     const groupList = app.element("searchGroupsList");
-    assert.ok(groupList.innerHTML.includes(`data-group-chat="${group.id}"`));
-    const chat = new ElementStub();
-    chat.innerHTML = "";
-    groupList.childrenBySelector.set(`[data-group-chat="${group.id}"]`, chat);
-    return chat;
+    const selector = `data-${attribute}="${group.id}"`;
+    assert.ok(groupList.innerHTML.includes(selector));
+    const panel = new ElementStub();
+    panel.innerHTML = "";
+    groupList.childrenBySelector.set(`[${selector}]`, panel);
+    return panel;
+}
+
+function mountGroupChat(app) {
+    return mountGroupPanel(app, "group-chat");
+}
+
+function clickButton(app, attribute, dataset) {
+    const button = new ElementStub();
+    button.dataset = dataset;
+    return app.element("searchGroupsPanel").listeners.get("click")({
+        target: { closest: (selector) => selector === `[data-${attribute}]` ? button : null }
+    });
+}
+
+function groupForm(app, type, fields) {
+    const form = new ElementStub();
+    form.dataset = { groupForm: type, groupId: String(group.id) };
+    form.fields = fields;
+    form.reset = () => { form.fields = {}; };
+    form.childrenBySelector.set('button[type="submit"]', new ElementStub());
+    form.submit = () => app.element("searchGroupsList").listeners.get("submit")({
+        target: { closest: (selector) => selector === "[data-group-form]" ? form : null },
+        preventDefault() {}
+    });
+    return form;
 }
 
 function clickGroupChat(app, page) {
-    const button = new ElementStub();
-    button.dataset = { groupAction: "chat", groupId: String(group.id) };
-    if (page !== undefined) button.dataset.messagePage = String(page);
-    return app.element("searchGroupsPanel").listeners.get("click")({
-        target: { closest: (selector) => selector === "[data-group-action]" ? button : null }
-    });
+    const dataset = { groupAction: "chat", groupId: String(group.id) };
+    if (page !== undefined) dataset.messagePage = String(page);
+    return clickButton(app, "group-action", dataset);
 }
 
 function chatMessage(id, body) {
@@ -167,21 +190,12 @@ test("sending the 51st chat message shows it after the group card refreshes", as
         }
     });
     await app.run("loadSearchGroups()");
-    const groupList = app.element("searchGroupsList");
     const chat = mountGroupChat(app);
     await clickGroupChat(app);
     assert.match(chat.innerHTML, /History message 50/);
 
     const message = "I checked the river path";
-    const form = new ElementStub();
-    form.dataset = { groupForm: "message", groupId: String(group.id) };
-    form.fields = { body: message };
-    form.reset = () => { form.fields.body = ""; };
-    form.childrenBySelector.set('button[type="submit"]', new ElementStub());
-    const send = groupList.listeners.get("submit")({
-        target: { closest: (selector) => selector === "[data-group-form]" ? form : null },
-        preventDefault() {}
-    });
+    const send = groupForm(app, "message", { body: message }).submit();
     await afterAsyncEvents();
     assert.ok(postSendHistoryRequested);
 
@@ -193,4 +207,128 @@ test("sending the 51st chat message shows it after the group card refreshes", as
     assert.equal(savedMessages.at(-1).body, message);
     assert.match(currentChat.innerHTML, /I checked the river path/);
     assert.doesNotMatch(currentChat.innerHTML, /History message 1</);
+});
+
+test("paging fetches only the requested list and keeps the other list's draft", async () => {
+    const requests = [];
+    const app = await openApp((url) => {
+        if (url.pathname.startsWith("/api/search-groups")) requests.push(url.pathname + url.search);
+        if (url.pathname.endsWith("/rejoin-options")) return [{ groupId: 20, groupName: "Find Max" }];
+    });
+    await app.run("loadSearchGroups()");
+    requests.length = 0;
+    const chat = mountGroupChat(app);
+    await clickButton(app, "search-group-page", { searchGroupPage: "1", rejoinPage: "" });
+    assert.equal(app.element("searchGroupsList").querySelector('[data-group-chat="17"]'), chat);
+    await clickButton(app, "search-group-page", { searchGroupPage: "1" });
+    assert.deepEqual(requests, [
+        "/api/search-groups/my/rejoin-options?page=1&size=50",
+        "/api/search-groups?page=1&size=50&view=compact"
+    ]);
+});
+
+test("compact roster honors canRemove and discards a superseded response", async () => {
+    const first = deferredResponse();
+    const requests = [];
+    const app = await openApp((url) => {
+        if (url.pathname === "/api/search-groups") return [{ ...group, canViewRoster: true }];
+        if (url.pathname.endsWith("/volunteers")) {
+            requests.push(url.search);
+            if (requests.length === 1) return first.promise;
+            return [
+                { userId: 1, userName: "Creator", canRemove: false },
+                { userId: 2, userName: "Member", canRemove: true }
+            ];
+        }
+    });
+    await app.run("loadSearchGroups()");
+    const roster = mountGroupPanel(app, "group-roster");
+    const older = app.run('loadGroupRoster("17")');
+    await app.run('loadGroupRoster("17", 1)');
+    first.resolve([{ userId: 3, userName: "Superseded" }]);
+    await older;
+    assert.deepEqual(requests, ["?page=0&size=50&view=compact", "?page=1&size=50&view=compact"]);
+    assert.match(roster.innerHTML, /Creator/);
+    assert.match(roster.innerHTML, /data-user-id="2"/);
+    assert.doesNotMatch(roster.innerHTML, /data-user-id="1"|Superseded/);
+});
+
+test("creator pages through pending requests and an earlier session cannot replace them", async () => {
+    const second = deferredResponse();
+    const requests = [];
+    const app = await openApp((url) => {
+        if (url.pathname === "/api/search-groups") return [{ ...group, canClose: true }];
+        if (url.pathname.endsWith("/rejoin-requests")) {
+            requests.push(url.search);
+            if (requests.length === 2) return second.promise;
+            return Array.from({ length: 50 }, (_, id) => ({ id, volunteerName: "Pending" }));
+        }
+    });
+    await app.run("loadSearchGroups()");
+    const panel = mountGroupPanel(app, "rejoin-request-list");
+    await clickButton(app, "show-rejoin-requests", { showRejoinRequests: "17" });
+    assert.match(panel.innerHTML, /data-show-rejoin-requests="17" data-pending-page="1"/);
+    const load = clickButton(app, "show-rejoin-requests", { showRejoinRequests: "17", pendingPage: "1" });
+    app.run('setToken("new-session")');
+    await app.run("loadSearchGroups()");
+    const replacement = mountGroupPanel(app, "rejoin-request-list");
+    second.resolve([{ id: 51, volunteerName: "Stale" }]);
+    await load;
+    assert.equal(replacement.innerHTML, "");
+    assert.deepEqual(requests, ["?page=0&size=50", "?page=1&size=50"]);
+});
+
+test("edits only send changed fields, including clearing values, and skip unchanged forms", async () => {
+    const edits = [];
+    const app = await openApp((url, options) => {
+        if (options.method === "PUT") {
+            assert.equal(options.headers.get("Prefer"), "return=minimal");
+            edits.push(JSON.parse(options.body));
+            return group;
+        }
+    });
+    await app.run("loadSearchGroups()");
+    const edit = groupForm(app, "edit", {
+        groupName: group.groupName, description: group.description, area: "", city: "", visibility: group.visibility
+    });
+    await edit.submit();
+    assert.equal(edits.length, 0);
+    edit.fields.description = "";
+    await edit.submit();
+    assert.deepEqual(edits, [{ description: "" }]);
+});
+
+test("duplicate submit sends once and a failed history refresh still acknowledges the message", async () => {
+    let posts = 0;
+    const saved = deferredResponse();
+    const app = await openApp((url, options) => {
+        if (url.pathname === messagePath && options.method === "POST") {
+            posts++;
+            return saved.promise;
+        }
+        if (url.pathname === messagePath + "/latest") throw new Error("Refresh failed");
+    });
+    await app.run("loadSearchGroups()");
+    mountGroupChat(app);
+    const form = groupForm(app, "message", { body: "Sent once" });
+    const sends = [form.submit(), form.submit()];
+    saved.resolve(chatMessage(1, "Sent once"));
+    await Promise.all(sends);
+    assert.equal(posts, 1);
+    assert.deepEqual(form.fields, {});
+    assert.match(app.element("toast").textContent, /Mensaje enviado.*historial/);
+});
+
+test("a confirmed rejoin stays resolved if refreshing the list fails", async () => {
+    const app = await openApp((url) => {
+        if (url.pathname.endsWith("/approve")) return { status: "APPROVED" };
+        if (url.pathname === "/api/search-groups") throw new Error("Refresh failed");
+    });
+    const choices = [new ElementStub(), new ElementStub()];
+    app.element("searchGroupsList").querySelectorAll = () => choices;
+    await clickButton(app, "rejoin-request-action", {
+        groupId: "17", requestId: "30", rejoinRequestAction: "approve"
+    });
+    assert.ok(choices.every((choice) => choice.disabled));
+    assert.match(app.element("toast").textContent, /Solicitud aprobada.*actualizar la lista/);
 });

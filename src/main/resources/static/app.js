@@ -1,6 +1,6 @@
 const SEARCH_GROUP_PAGE_SIZE = 50;
-let searchGroupLoadVersion = 0;
-const groupChatLoads = new Map();
+const MINIMAL_GROUP_RESPONSE = { Prefer: "return=minimal" };
+const groupReads = new Map();
 let requestLoadVersion = 0;
 let petLoadVersion = 0;
 let walkPetLoadVersion = 0;
@@ -168,6 +168,7 @@ async function api(path, options = {}) {
 
 function setToken(token) {
     if (state.token !== token) {
+        clearSearchGroups();
         requestLoadVersion++;
         petLoadVersion++;
         state.selectedRequest = null;
@@ -181,15 +182,11 @@ function logout() {
     petLoadVersion++;
     requestLoadVersion++;
     state.token = "";
-    groupChatLoads.clear();
+    clearSearchGroups();
     state.me = null;
     state.pets = [];
     state.petWalkDistancesByPetId = {};
     state.alerts = [];
-    state.searchGroups = [];
-    state.searchGroupPage = 0;
-    state.rejoinOptions = [];
-    state.rejoinOptionsPage = 0;
     state.requests = [];
     state.dogWalks = [];
     state.selectedRequest = null;
@@ -308,32 +305,60 @@ async function loadAlerts() {
     renderAlerts();
 }
 
-// REVIEWED
-async function loadSearchGroups(groupPage = state.searchGroupPage, rejoinPage = state.rejoinOptionsPage) {
-    const version = ++searchGroupLoadVersion;
-    const token = state.token;
-    const pages = await Promise.all([
-        loadSearchGroupPage("/api/search-groups", groupPage),
-        loadSearchGroupPage("/api/search-groups/my/rejoin-options", rejoinPage)
-    ]).catch((error) => {
-        if (version === searchGroupLoadVersion && state.token === token) throw error;
-        return null;
-    });
-    if (!pages || version !== searchGroupLoadVersion || state.token !== token) return;
-    const [groups, rejoinOptions] = pages;
-    state.searchGroups = groups.items;
-    state.searchGroupPage = groups.page;
-    state.rejoinOptions = rejoinOptions.items;
-    state.rejoinOptionsPage = rejoinOptions.page;
-    renderSearchGroups();
+function clearSearchGroups() {
+    groupReads.clear();
+    state.searchGroups = [];
+    state.searchGroupPage = 0;
+    state.rejoinOptions = [];
+    state.rejoinOptionsPage = 0;
+    el.searchGroupsList.innerHTML = "";
+    el.rejoinOptionsList.innerHTML = "";
 }
 
-// REVIEWED
-async function loadSearchGroupPage(path, page) {
-    const items = await api(`${path}?page=${page}&size=${SEARCH_GROUP_PAGE_SIZE}`);
-    if (items.length || page === 0) return { items, page };
-    const previousPage = page - 1;
-    return { items: await api(`${path}?page=${previousPage}&size=${SEARCH_GROUP_PAGE_SIZE}`), page: previousPage };
+async function loadSearchGroups() {
+    await Promise.all([loadGroupCards(), loadRejoinOptions()]);
+}
+
+async function loadGroupCards(page = state.searchGroupPage) {
+    const groups = await loadSearchGroupPage("/api/search-groups", page, true);
+    if (!groups) return;
+    state.searchGroups = groups.items;
+    state.searchGroupPage = groups.page;
+    renderGroupCards();
+}
+
+async function loadRejoinOptions(page = state.rejoinOptionsPage) {
+    const options = await loadSearchGroupPage("/api/search-groups/my/rejoin-options", page);
+    if (!options) return;
+    state.rejoinOptions = options.items;
+    state.rejoinOptionsPage = options.page;
+    renderRejoinOptions();
+}
+
+// Pages of the same resource supersede one another. Unrelated lists can load independently.
+async function latestGroupRead(path, read) {
+    const token = state.token;
+    const load = {};
+    groupReads.set(path, load);
+    const isCurrent = () => state.token === token && groupReads.get(path) === load;
+    try {
+        const result = await read(isCurrent);
+        if (isCurrent()) return result;
+    } catch (error) {
+        if (isCurrent()) throw error;
+    } finally {
+        if (groupReads.get(path) === load) groupReads.delete(path);
+    }
+}
+
+function loadSearchGroupPage(path, page, compact = false) {
+    return latestGroupRead(path, async (isCurrent) => {
+        const view = compact ? "&view=compact" : "";
+        const getPage = (index) => api(`${path}?page=${index}&size=${SEARCH_GROUP_PAGE_SIZE}${view}`);
+        const items = await getPage(page);
+        if (items.length || page === 0 || !isCurrent()) return { items, page };
+        return { items: await getPage(page - 1), page: page - 1 };
+    });
 }
 
 // REVIEWED
@@ -351,18 +376,19 @@ async function refreshSearchGroups() {
 
 // REVIEWED
 async function handleSearchGroupClick(event) {
+    const token = state.token;
     const pageButton = event.target.closest("[data-search-group-page]");
     if (pageButton) {
         pageButton.disabled = true;
         try {
             const page = Number(pageButton.dataset.searchGroupPage);
             if (pageButton.dataset.rejoinPage !== undefined) {
-                await loadSearchGroups(state.searchGroupPage, page);
+                await loadRejoinOptions(page);
             } else {
-                await loadSearchGroups(page);
+                await loadGroupCards(page);
             }
         } catch (error) {
-            toast(error.message);
+            if (state.token === token) toast(error.message);
         } finally {
             pageButton.disabled = false;
         }
@@ -371,19 +397,30 @@ async function handleSearchGroupClick(event) {
 
     const decisionButton = event.target.closest("[data-rejoin-request-action]");
     if (decisionButton) {
+        if (decisionButton.disabled) return;
         const { groupId, requestId, rejoinRequestAction: action } = decisionButton.dataset;
         if (action === "reject" && !window.confirm("¿Rechazar esta solicitud de reingreso?")) return;
-        decisionButton.disabled = true;
+        const buttons = el.searchGroupsList.querySelectorAll(`[data-request-id="${requestId}"][data-rejoin-request-action]`);
+        buttons.forEach((choice) => { choice.disabled = true; });
         try {
             await api(`/api/search-groups/${groupId}/rejoin-requests/${requestId}/${action}`, {
                 method: "POST"
             });
-            toast(action === "approve" ? "Solicitud aprobada. El miembro volvió al grupo." : "Solicitud rechazada.");
-            await loadSearchGroups();
-            await loadPendingRejoinRequests(groupId);
         } catch (error) {
-            decisionButton.disabled = false;
-            toast(error.message);
+            buttons.forEach((choice) => { choice.disabled = false; });
+            if (state.token === token) toast(error.message);
+            return;
+        }
+        if (state.token !== token) return;
+        const decision = action === "approve" ? "Solicitud aprobada. El miembro volvió al grupo." : "Solicitud rechazada.";
+        toast(decision);
+        try {
+            if (action === "approve") await loadGroupCards();
+            if (state.token === token) {
+                await loadPendingRejoinRequests(groupId, Number(decisionButton.dataset.pendingPage || 0));
+            }
+        } catch {
+            if (state.token === token) toast(decision + " No se pudo actualizar la lista.");
         }
         return;
     }
@@ -392,9 +429,10 @@ async function handleSearchGroupClick(event) {
     if (requestsButton) {
         requestsButton.disabled = true;
         try {
-            await loadPendingRejoinRequests(requestsButton.dataset.showRejoinRequests);
+            const { showRejoinRequests, pendingPage } = requestsButton.dataset;
+            await loadPendingRejoinRequests(showRejoinRequests, Number(pendingPage || 0));
         } catch (error) {
-            toast(error.message);
+            if (state.token === token) toast(error.message);
         } finally {
             requestsButton.disabled = false;
         }
@@ -402,7 +440,7 @@ async function handleSearchGroupClick(event) {
     }
 
     const button = event.target.closest("[data-group-action]");
-    if (!button) return;
+    if (!button || button.disabled) return;
     const { groupId, groupAction } = button.dataset;
     button.disabled = true;
     try {
@@ -419,6 +457,7 @@ async function handleSearchGroupClick(event) {
             if (groupAction === "remove-member"
                     && !window.confirm("¿Retirar a este voluntario del grupo?")) return;
             const response = await applyGroupAction(path, groupAction, button.dataset.userId);
+            if (state.token !== token) return;
             toast(response?.message || {
                 close: "Grupo cerrado. El historial se conserva.",
                 reopen: "Grupo reabierto.",
@@ -427,10 +466,10 @@ async function handleSearchGroupClick(event) {
                 join: "Solicitud procesada."
             }[groupAction]);
             await loadSearchGroups();
-            if (groupAction === "remove-member") await loadGroupRoster(groupId);
+            if (state.token === token && groupAction === "remove-member") await loadGroupRoster(groupId);
         }
     } catch (error) {
-        toast(error.message);
+        if (state.token === token) toast(error.message);
     } finally {
         button.disabled = false;
     }
@@ -439,7 +478,10 @@ async function handleSearchGroupClick(event) {
 // REVIEWED
 async function applyGroupAction(path, action, userId) {
     if (action === "reopen") {
-        return api(path, { method: "PUT", body: JSON.stringify({ status: "ACTIVE" }) });
+        return api(path, { method: "PUT", headers: MINIMAL_GROUP_RESPONSE, body: JSON.stringify({ status: "ACTIVE" }) });
+    }
+    if (action === "close") {
+        return api(`${path}/close`, { method: "POST", headers: MINIMAL_GROUP_RESPONSE });
     }
     if (action === "remove-member") {
         return api(`${path}/volunteers/${userId}`, { method: "DELETE" });
@@ -452,6 +494,7 @@ async function handleSearchGroupForm(event) {
     const form = event.target.closest("[data-group-form]");
     if (!form) return;
     event.preventDefault();
+    const token = state.token;
     const { groupId, groupForm } = form.dataset;
     const path = `/api/search-groups/${groupId}`;
     const submit = form.querySelector('button[type="submit"]');
@@ -460,20 +503,25 @@ async function handleSearchGroupForm(event) {
     submit.disabled = true;
     try {
         if (groupForm === "message") {
-            const token = state.token;
             const savedMessage = await api(`${path}/messages`, { method: "POST", body: JSON.stringify(payload) });
             if (state.token !== token) return;
             form.reset();
             toast("Mensaje enviado.");
-            await loadGroupChat(groupId, undefined, savedMessage);
+            try {
+                await loadGroupChat(groupId, undefined, savedMessage);
+            } catch {
+                if (state.token === token) toast("Mensaje enviado. No se pudo actualizar el historial.");
+            }
         } else if (groupForm === "member") {
             await api(`${path}/volunteers/${encodeURIComponent(payload.userId)}`, { method: "POST" });
+            if (state.token !== token) return;
             form.reset();
             toast("Voluntario agregado.");
-            await loadSearchGroups();
-            await loadGroupRoster(groupId);
+            await loadGroupCards();
+            if (state.token === token) await loadGroupRoster(groupId);
         } else if (groupForm === "candidates") {
             const candidates = await api(`${path}/member-candidates?q=${encodeURIComponent(payload.q)}`);
+            if (state.token !== token) return;
             const results = form.querySelector("[data-candidate-results]");
             results.replaceChildren(...candidates.map((user) => {
                 const match = document.createElement("li");
@@ -482,12 +530,19 @@ async function handleSearchGroupForm(event) {
             }));
             form.querySelector("[data-no-candidates]").hidden = candidates.length > 0;
         } else if (groupForm === "edit") {
-            await api(path, { method: "PUT", body: JSON.stringify(payload) });
+            const group = state.searchGroups.find((entry) => String(entry.id) === groupId);
+            if (!group) return;
+            for (const field of Object.keys(payload)) {
+                if (payload[field] === (group[field] ?? "")) delete payload[field];
+            }
+            if (!Object.keys(payload).length) return toast("No hay cambios para guardar.");
+            await api(path, { method: "PUT", headers: MINIMAL_GROUP_RESPONSE, body: JSON.stringify(payload) });
+            if (state.token !== token) return;
             toast("Grupo actualizado.");
-            await loadSearchGroups();
+            await loadGroupCards();
         }
     } catch (error) {
-        toast(error.message);
+        if (state.token === token) toast(error.message);
     } finally {
         submit.disabled = false;
     }
@@ -497,24 +552,12 @@ async function handleSearchGroupForm(event) {
 async function loadGroupChat(groupId, page, savedMessage) {
     const selector = `[data-group-chat="${groupId}"]`;
     if (!el.searchGroupsList.querySelector(selector)) return;
-    const load = {};
-    groupChatLoads.set(groupId, load);
-    const token = state.token;
-    const isCurrent = () => state.token === token && groupChatLoads.get(groupId) === load;
     const path = `/api/search-groups/${groupId}/messages`;
     const latest = page === undefined;
-    let history;
-    try {
-        history = latest
-            ? await api(`${path}/latest?size=${SEARCH_GROUP_PAGE_SIZE}`)
-            : { page, messages: await api(`${path}?page=${page}&size=${SEARCH_GROUP_PAGE_SIZE}`) };
-        if (!isCurrent()) return;
-    } catch (error) {
-        if (isCurrent()) throw error;
-        return;
-    } finally {
-        if (groupChatLoads.get(groupId) === load) groupChatLoads.delete(groupId);
-    }
+    const history = await latestGroupRead(path, async () => latest
+        ? api(`${path}/latest?size=${SEARCH_GROUP_PAGE_SIZE}`)
+        : { page, messages: await api(`${path}?page=${page}&size=${SEARCH_GROUP_PAGE_SIZE}`) });
+    if (!history) return;
     const container = el.searchGroupsList.querySelector(selector);
     if (!container) return;
     const { messages } = history;
@@ -545,46 +588,52 @@ function renderGroupMessage(message) {
 
 // REVIEWED
 async function loadGroupRoster(groupId, page = 0) {
-    const group = state.searchGroups.find((entry) => String(entry.id) === groupId);
-    const container = el.searchGroupsList.querySelector(`[data-group-roster="${groupId}"]`);
-    if (!container || !group?.canViewRoster) return;
-    const members = await api(`/api/search-groups/${groupId}/volunteers?page=${page}&size=${SEARCH_GROUP_PAGE_SIZE}`);
+    const selector = `[data-group-roster="${groupId}"]`;
+    if (!el.searchGroupsList.querySelector(selector)) return;
+    const result = await loadSearchGroupPage(`/api/search-groups/${groupId}/volunteers`, page, true);
+    const container = el.searchGroupsList.querySelector(selector);
+    if (!result || !container) return;
+    const members = result.items;
     container.innerHTML = `
         <div class="list-stack">
             ${members.map((member) => `<article class="list-item">
                 <strong>${escapeHtml(member.userName || "Voluntario")} · #${member.userId}</strong>
-                ${group.canManageMembers && !(group.canClose && member.userId === state.me?.id)
-                        && member.userId !== group.createdById
+                ${member.canRemove
                     ? `<button type="button" class="ghost-button" data-group-id="${groupId}"
                         data-group-action="remove-member" data-user-id="${member.userId}">Retirar</button>`
                     : ""}
             </article>`).join("") || '<p class="muted">No hay voluntarios en esta página.</p>'}
         </div>
-        ${renderGroupPagination(page, members.length === SEARCH_GROUP_PAGE_SIZE,
+        ${renderGroupPagination(result.page, members.length === SEARCH_GROUP_PAGE_SIZE,
             `data-group-id="${groupId}" data-group-action="roster" data-roster-page`)}
     `;
 }
 
 // REVIEWED
-async function loadPendingRejoinRequests(groupId) {
-    const requests = await api(`/api/search-groups/${groupId}/rejoin-requests`);
-    const container = el.searchGroupsList.querySelector(`[data-rejoin-request-list="${groupId}"]`);
-    if (!container) return;
+async function loadPendingRejoinRequests(groupId, page = 0) {
+    const selector = `[data-rejoin-request-list="${groupId}"]`;
+    if (!el.searchGroupsList.querySelector(selector)) return;
+    const result = await loadSearchGroupPage(`/api/search-groups/${groupId}/rejoin-requests`, page);
+    const container = el.searchGroupsList.querySelector(selector);
+    if (!result || !container) return;
+    const requests = result.items;
     const group = state.searchGroups.find((entry) => String(entry.id) === groupId);
-    container.innerHTML = requests.length
+    const cards = requests.length
         ? requests.map((request) => `
             <article class="list-item">
                 <strong>${escapeHtml(request.volunteerName || "Voluntario")}</strong>
                 <p>Solicita volver al grupo · ${escapeHtml(formatDateTime(request.createdAt))}</p>
                 ${isActiveSearchGroup(group)
                     ? `<button type="button" class="icon-button" data-group-id="${groupId}"
-                        data-request-id="${request.id}" data-rejoin-request-action="approve">Aprobar</button>`
+                        data-request-id="${request.id}" data-pending-page="${result.page}" data-rejoin-request-action="approve">Aprobar</button>`
                     : ""}
                 <button type="button" class="ghost-button" data-group-id="${groupId}"
-                    data-request-id="${request.id}" data-rejoin-request-action="reject">Rechazar</button>
+                    data-request-id="${request.id}" data-pending-page="${result.page}" data-rejoin-request-action="reject">Rechazar</button>
             </article>
         `).join("")
         : `<p class="muted">No hay solicitudes de reingreso pendientes.</p>`;
+    container.innerHTML = cards + renderGroupPagination(result.page, requests.length === SEARCH_GROUP_PAGE_SIZE,
+        `data-show-rejoin-requests="${groupId}" data-pending-page`);
 }
 
 async function refreshAlerts() {
@@ -722,6 +771,7 @@ async function sharePet(event) {
 
 async function createSearchGroup(event) {
     event.preventDefault();
+    const token = state.token;
     const form = event.currentTarget;
     const submit = form.querySelector('button[type="submit"]');
     if (submit.disabled) return;
@@ -729,16 +779,17 @@ async function createSearchGroup(event) {
     payload.petId = Number(payload.petId);
     submit.disabled = true;
     try {
-        await api("/api/search-groups", { method: "POST", body: JSON.stringify(payload) });
+        await api("/api/search-groups", { method: "POST", headers: MINIMAL_GROUP_RESPONSE, body: JSON.stringify(payload) });
+        if (state.token !== token) return;
         form.reset();
         toast(payload.visibility === "PUBLIC" ? "Grupo público creado: cualquiera puede verlo y unirse." : "Grupo privado creado.");
         try {
-            await loadSearchGroups(0);
+            await loadGroupCards(0);
         } catch (error) {
             toast("Grupo creado. No se pudo actualizar la lista.");
         }
     } catch (error) {
-        toast(error.message);
+        if (state.token === token) toast(error.message);
     } finally {
         submit.disabled = false;
     }
@@ -984,7 +1035,6 @@ function renderDashboard() {
         renderAdminWalkers();
     }
     renderAlerts();
-    renderSearchGroups();
     renderWalkers();
 }
 
@@ -1056,17 +1106,7 @@ function renderAlerts() {
     `).join("");
 }
 
-// REVIEWED
-function renderSearchGroups() {
-    if (!el.searchGroupsList) {
-        return;
-    }
-    if (!state.me) {
-        el.searchGroupsList.innerHTML = `<div class="empty-state">Inicia sesión para ver y apoyar grupos de búsqueda.</div>`;
-        el.rejoinOptionsList.innerHTML = "";
-        return;
-    }
-
+function renderGroupCards() {
     const cards = state.searchGroups.map((group) => `
         <article class="list-item search-group-card">
             <header>
@@ -1113,7 +1153,9 @@ function renderSearchGroups() {
     el.searchGroupsList.innerHTML = (cards || '<div class="empty-state">No hay grupos de búsqueda visibles.</div>')
         + renderGroupPagination(state.searchGroupPage, state.searchGroups.length === SEARCH_GROUP_PAGE_SIZE,
             "data-search-group-page");
+}
 
+function renderRejoinOptions() {
     const options = state.rejoinOptions.map(({ groupId, groupName, pendingRequestId }) => `
         <article class="list-item">
             <strong>${escapeHtml(groupName)}</strong>

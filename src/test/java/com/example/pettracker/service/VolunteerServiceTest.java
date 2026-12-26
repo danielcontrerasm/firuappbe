@@ -1,5 +1,6 @@
 package com.example.pettracker.service;
 
+import com.example.pettracker.dto.SearchGroupCreationCommand;
 import com.example.pettracker.dto.SearchGroupUpdateRequest;
 import com.example.pettracker.dto.VolunteerCandidateDto;
 import com.example.pettracker.dto.VolunteerRejoinRequestDto;
@@ -9,6 +10,8 @@ import com.example.pettracker.entity.User;
 import com.example.pettracker.entity.Volunteer;
 import com.example.pettracker.entity.VolunteerRejoinRequest;
 import com.example.pettracker.entity.VolunteerRejoinRequest.Status;
+import com.example.pettracker.event.VolunteerAddedToGroupEvent;
+import com.example.pettracker.event.VolunteerJoinedGroupEvent;
 import com.example.pettracker.event.VolunteerRejoinRequestedEvent;
 import com.example.pettracker.event.VolunteerRejoinResolvedEvent;
 import com.example.pettracker.repository.SearchGroupRepository;
@@ -16,8 +19,10 @@ import com.example.pettracker.repository.UserRepository;
 import com.example.pettracker.repository.VolunteerRepository;
 import com.example.pettracker.repository.VolunteerRejoinRequestRepository;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Pageable;
@@ -37,6 +42,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class VolunteerServiceTest {
@@ -92,7 +98,7 @@ class VolunteerServiceTest {
         User member = user(2L, "Member", "member@example.com");
         Pet pet = Pet.builder().id(10L).name("Milo").owner(owner).build();
         when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(owner));
-        when(userRepository.findById(2L)).thenReturn(Optional.of(member));
+        when(userRepository.findAllById(List.of(2L))).thenReturn(List.of(member));
 
         SearchGroup group = volunteerService.createSearchGroupForLostPet(
                 pet,
@@ -105,7 +111,7 @@ class VolunteerServiceTest {
                 null,
                 null,
                 4.0,
-                List.of(2L, 2L));
+                Arrays.asList(2L, null, 1L, 2L));
 
         assertNull(group.getLeaderPhone());
         org.mockito.ArgumentCaptor<Volunteer> membershipCaptor = org.mockito.ArgumentCaptor.forClass(Volunteer.class);
@@ -113,6 +119,44 @@ class VolunteerServiceTest {
         assertEquals(List.of(owner.getId(), member.getId()), membershipCaptor.getAllValues().stream()
                 .map(membership -> membership.getUser().getId())
                 .toList());
+        verify(userRepository).findAllById(List.of(2L));
+        verify(volunteerRepository, never()).findByUserIdAndSearchGroupId(any(), any());
+    }
+
+    @Test
+    void creationBatchesDistinctUsersAndRestoresRequestOrder() {
+        User admin = User.builder().id(1L).role(User.Role.ADMIN).build();
+        List<Long> ids = LongStream.rangeClosed(2, 102).boxed().toList();
+        List<Long> firstBatch = ids.subList(0, 100);
+        when(userRepository.findAllById(firstBatch)).thenReturn(firstBatch.reversed().stream()
+                .map(id -> User.builder().id(id).build()).toList());
+        when(userRepository.findAllById(List.of(102L))).thenReturn(List.of(User.builder().id(102L).build()));
+        SearchGroupCreationCommand command = new SearchGroupCreationCommand(
+                "Find Milo", null, null, null, null, null, null, null, 0.0, ids, null, null);
+
+        volunteerService.createSearchGroupForLostPet(Pet.builder().id(10L).build(), admin, command);
+
+        verify(userRepository, times(2)).findAllById(any());
+        verify(userRepository, never()).findById(any());
+        verify(volunteerRepository, never()).findByUserIdAndSearchGroupId(any(), any());
+        var members = org.mockito.ArgumentCaptor.forClass(Volunteer.class);
+        verify(volunteerRepository, times(102)).save(members.capture());
+        assertEquals(LongStream.rangeClosed(1, 102).boxed().toList(),
+                members.getAllValues().stream().map(member -> member.getUser().getId()).toList());
+    }
+
+    @Test
+    void missingInitialVolunteerRejectsCreationBeforeWritesOrNotification() {
+        User admin = User.builder().id(1L).role(User.Role.ADMIN).build();
+        when(userRepository.findAllById(List.of(2L, 3L))).thenReturn(List.of(User.builder().id(2L).build()));
+        SearchGroupCreationCommand command = new SearchGroupCreationCommand(
+                "Find Milo", null, null, null, null, null, null, null, null, List.of(2L, 3L), null, null);
+
+        ResponseStatusException problem = assertThrows(ResponseStatusException.class,
+                () -> volunteerService.createSearchGroupForLostPet(Pet.builder().id(10L).build(), admin, command));
+
+        assertEquals(HttpStatus.BAD_REQUEST, problem.getStatusCode());
+        verifyNoInteractions(searchGroupRepository, volunteerRepository, eventPublisher);
     }
 
     @Test
@@ -155,6 +199,8 @@ class VolunteerServiceTest {
         assertTrue(result.getActive());
         assertFalse(result.getJoinedAt().equals(Instant.EPOCH));
         assertFalse(result.getRevoked());
+        verify(volunteerRepository).findByUserIdAndSearchGroupId(2L, 50L);
+        verify(eventPublisher).publishEvent(new VolunteerJoinedGroupEvent(2L, 50L));
     }
 
     @Test
@@ -177,6 +223,7 @@ class VolunteerServiceTest {
         assertTrue(result.alreadyMember());
         assertFalse(result.reactivated());
         verify(volunteerRepository, never()).save(any(Volunteer.class));
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -271,6 +318,67 @@ class VolunteerServiceTest {
     }
 
     @Test
+    void staleRemovalCannotRevokeAVoluntaryDepartureOrRemoveTheCreator() {
+        User creator = user(1L, "Creator", "creator@example.com");
+        SearchGroup group = SearchGroup.builder().id(50L).createdBy(creator).build();
+        Volunteer member = Volunteer.builder().id(80L).searchGroup(group).build();
+        when(searchGroupRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(group));
+        when(volunteerRepository.findByUserIdAndSearchGroupId(2L, 50L)).thenReturn(member);
+
+        volunteerService.leaveSearchGroup(2L, 50L);
+        for (long target : List.of(1L, 2L)) {
+            ResponseStatusException conflict = assertThrows(ResponseStatusException.class,
+                    () -> volunteerService.removeVolunteer(50L, target, creator));
+            assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+        }
+
+        assertFalse(member.getActive());
+        assertFalse(member.getRevoked());
+        verify(volunteerRepository).save(member);
+    }
+
+    @Test
+    void removalRetryAndLateLeavePreserveRevocation() {
+        User creator = user(1L, "Creator", "creator@example.com");
+        SearchGroup group = SearchGroup.builder().id(50L).createdBy(creator).build();
+        Volunteer member = Volunteer.builder().id(80L).searchGroup(group).build();
+        when(searchGroupRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(group));
+        when(volunteerRepository.findByUserIdAndSearchGroupId(2L, 50L)).thenReturn(member);
+
+        volunteerService.removeVolunteer(50L, 2L, creator);
+        volunteerService.removeVolunteer(50L, 2L, creator);
+        ResponseStatusException conflict = assertThrows(ResponseStatusException.class,
+                () -> volunteerService.leaveSearchGroup(2L, 50L));
+
+        assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+        assertFalse(member.getActive());
+        assertTrue(member.getRevoked());
+        verify(volunteerRepository).save(member);
+    }
+
+    @Test
+    void createAndUpdateRejectNegativeOrNonFiniteCoverageBeforeWrites() {
+        User creator = user(1L, "Creator", "creator@example.com");
+        SearchGroup group = SearchGroup.builder().id(50L).createdBy(creator).build();
+        when(searchGroupRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(group));
+
+        for (double radius : List.of(-0.1, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NaN)) {
+            SearchGroupCreationCommand command = new SearchGroupCreationCommand(
+                    "Find Milo", null, null, null, null, null, null, null, radius, null, null, null);
+            SearchGroupUpdateRequest update = new SearchGroupUpdateRequest(
+                    null, null, null, null, null, null, null, radius, null);
+            assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                    () -> volunteerService.createSearchGroupForLostPet(Pet.builder().build(), creator, command))
+                    .getStatusCode());
+            assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                    () -> volunteerService.updateSearchGroup(50L, creator, update)).getStatusCode());
+        }
+        assertNull(group.getCoverageRadiusKm());
+        verify(searchGroupRepository, never()).save(any(SearchGroup.class));
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
     void creatorCanUpdateGroup() {
         User owner = user(1L, "Owner", "owner@example.com");
         SearchGroup group = SearchGroup.builder()
@@ -294,17 +402,40 @@ class VolunteerServiceTest {
     }
 
     @Test
-    void groupUpdateRejectsANameLongerThanTheColumn() {
+    void groupUpdateRejectsInvalidNamesBeforeWriting() {
         User owner = user(1L, "Owner", "owner@example.com");
         SearchGroup group = SearchGroup.builder().id(50L).createdBy(owner).build();
         when(searchGroupRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(group));
 
-        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
-                () -> volunteerService.updateSearchGroup(50L, owner,
-                        new SearchGroupUpdateRequest("a".repeat(256), null, null, null, null, null, null, null, null)));
-
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        for (String name : List.of("a".repeat(256), "X\0Y")) {
+            ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                    () -> volunteerService.updateSearchGroup(50L, owner,
+                            new SearchGroupUpdateRequest(name, null, null, null, null, null, null, null, null)));
+            assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        }
         verify(searchGroupRepository, never()).save(any(SearchGroup.class));
+    }
+
+    @Test
+    void managerAddReactivatesOnceAndRetryAvoidsNewWritesOrNotification() {
+        User creator = user(1L, "Creator", "creator@example.com");
+        User member = user(2L, "Member", "member@example.com");
+        SearchGroup group = SearchGroup.builder().id(50L).createdBy(creator).build();
+        Volunteer membership = Volunteer.builder().id(80L).user(member).searchGroup(group)
+                .active(false).joinedAt(Instant.EPOCH).build();
+        when(searchGroupRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(group));
+        when(volunteerRepository.findByUserIdAndSearchGroupId(2L, 50L)).thenReturn(membership);
+
+        assertSame(membership, volunteerService.addVolunteer(50L, 2L, creator));
+        Instant joinedAt = membership.getJoinedAt();
+        assertTrue(membership.getActive());
+        assertTrue(joinedAt.isAfter(Instant.EPOCH));
+        assertSame(membership, volunteerService.addVolunteer(50L, 2L, creator));
+        assertEquals(joinedAt, membership.getJoinedAt());
+        verify(volunteerRepository, times(2)).findByUserIdAndSearchGroupId(2L, 50L);
+        verify(volunteerRepository).save(membership);
+        verifyNoInteractions(userRepository);
+        verify(eventPublisher).publishEvent(new VolunteerAddedToGroupEvent(2L, 50L));
     }
 
     @Test
