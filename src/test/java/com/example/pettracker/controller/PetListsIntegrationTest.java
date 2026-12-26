@@ -35,6 +35,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class PetListsIntegrationTest {
     private static final LocalDateTime FIX_TIME = LocalDateTime.of(2026, 1, 5, 10, 15);
+    private static final String DASHBOARD = "?view=compact&context=dashboard";
+    private static final String DIRECTORY = "?view=compact&context=directory";
 
     @Autowired MockMvc mvc;
     @Autowired JwtProvider jwt;
@@ -83,6 +85,65 @@ class PetListsIntegrationTest {
     }
 
     @Test
+    void dashboardAndDirectoryExposeDistinctFieldsAndKeepPageBoundaries() throws Exception {
+        User viewer = user(User.Role.USER);
+        User other = user(User.Role.USER);
+        Pet shared = pet(other);
+        em.persist(PetAccess.builder().user(viewer).pet(shared).build());
+        Pet own = pet(viewer);
+        own.setAge(3);
+        own.setWeight(12.5);
+        own.setCreatedAt(Instant.parse("2026-01-01T00:00:00Z"));
+        own.setImei(UUID.randomUUID().toString());
+        own.setTerminalId(UUID.randomUUID().toString());
+        fix(own, FIX_TIME, "Centro");
+        Pet temporary = pet(other);
+        grant(viewer, temporary).setCanViewLocation(false);
+        fix(temporary, FIX_TIME, "Private");
+
+        JsonNode dashboard = list(viewer, DASHBOARD);
+        assertThat(dashboard).extracting(row -> row.required("id").asLong())
+                .containsExactly(shared.getId(), own.getId(), temporary.getId());
+        assertThat(dashboard.get(0).required("canManage").booleanValue()).isFalse();
+        assertThat(dashboard.get(0).required("age").isNull()).isTrue();
+        assertThat(dashboard.get(0).required("city").isNull()).isTrue();
+        JsonNode card = dashboard.get(1);
+        assertThat(card.fieldNames()).toIterable().containsExactlyInAnyOrder("id", "name", "type", "race",
+                "status", "age", "weight", "ownerName", "canManage", "city", "neighborhood", "imageUrl");
+        assertThat(card.required("canManage").booleanValue()).isTrue();
+        assertThat(card.required("age").asInt()).isEqualTo(3);
+        assertThat(card.required("weight").asDouble()).isEqualTo(12.5);
+        assertThat(card.required("city").asText()).isEqualTo("City");
+        assertThat(card.required("neighborhood").asText()).isEqualTo("Centro");
+        assertThat(card.required("imageUrl").asText()).isEqualTo("/api/pets/" + own.getId() + "/image");
+        assertThat(dashboard.get(2).required("canManage").booleanValue()).isFalse();
+        assertThat(dashboard.get(2).required("neighborhood").isNull()).isTrue();
+
+        JsonNode directory = list(viewer, DIRECTORY);
+        assertThat(directory).hasSize(1);
+        JsonNode entry = directory.get(0);
+        assertThat(entry.fieldNames()).toIterable().containsExactlyInAnyOrder("id", "name", "type", "race",
+                "status", "age", "weight", "ownerName", "canManage", "createdAt", "imageUrl");
+        assertThat(entry.required("id").asLong()).isEqualTo(own.getId());
+        assertThat(entry.required("canManage").booleanValue()).isTrue();
+        assertThat(entry.required("createdAt").asText()).isEqualTo(own.getCreatedAt().toString());
+        assertThat(list(viewer, DIRECTORY + "&size=1")).isEmpty();
+        assertThat(list(viewer, DIRECTORY + "&size=1&page=1").get(0)).isEqualTo(entry);
+        assertThat(list(viewer, "").get(1).required("imei").asText()).isEqualTo(own.getImei());
+
+        JsonNode points = list(viewer, "/locations" + DASHBOARD);
+        assertThat(points).hasSize(1);
+        JsonNode point = points.get(0);
+        assertThat(point.fieldNames()).toIterable().containsExactlyInAnyOrder("id", "petId", "petName",
+                "latitude", "longitude", "timestamp", "batteryPercent", "batteryVoltage",
+                "address", "city", "neighborhood");
+        assertThat(point.required("petId").asLong()).isEqualTo(own.getId());
+        assertThat(point.required("address").asText()).isEqualTo("Stored address");
+        assertThat(point.required("city").asText()).isEqualTo("City");
+        assertThat(point.required("neighborhood").asText()).isEqualTo("Centro");
+    }
+
+    @Test
     void filtersBeforePagingAndReevaluatesOverlappingGrantsOnEveryRead() throws Exception {
         User viewer = user(User.Role.USER);
         User owner = user(User.Role.USER);
@@ -128,9 +189,14 @@ class PetListsIntegrationTest {
                 .setParameter("id", other.getId()).getSingleResult();
         assertThat(list(admin, "?size=1&page=" + page)).extracting(row -> row.required("id").asLong())
                 .containsExactly(other.getId());
+        assertThat(list(admin, DASHBOARD + "&size=1&page=" + page).get(0).required("canManage").booleanValue())
+                .isTrue();
+        assertThat(list(admin, DIRECTORY + "&size=1&page=" + page).get(0).required("canManage").booleanValue())
+                .isTrue();
         assertThat(list(admin, "/locations")).isEmpty();
         admin.setRole(User.Role.USER);
         assertThat(list(admin, "")).isEmpty();
+        assertThat(list(admin, DIRECTORY)).isEmpty();
     }
 
     @Test

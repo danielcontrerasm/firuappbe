@@ -1,5 +1,8 @@
 package com.example.pettracker.controller;
 
+import com.example.pettracker.dto.DashboardPet;
+import com.example.pettracker.dto.DashboardPoint;
+import com.example.pettracker.dto.DirectoryPet;
 import com.example.pettracker.dto.LocationDTO;
 import com.example.pettracker.dto.MapPoint;
 import com.example.pettracker.dto.PetCard;
@@ -41,6 +44,20 @@ public class PetListController {
         return lists.cards(authentication, page, size);
     }
 
+    @GetMapping(params = {"view=compact", "context=dashboard"})
+    public List<DashboardPet> dashboard(Authentication authentication,
+                                        @RequestParam(defaultValue = "0") int page,
+                                        @RequestParam(defaultValue = "50") int size) {
+        return lists.dashboard(authentication, page, size);
+    }
+
+    @GetMapping(params = {"view=compact", "context=directory"})
+    public List<DirectoryPet> directory(Authentication authentication,
+                                        @RequestParam(defaultValue = "0") int page,
+                                        @RequestParam(defaultValue = "50") int size) {
+        return lists.directory(authentication, page, size);
+    }
+
     @GetMapping(value = "/locations", params = "!view")
     public List<LocationDTO> locations(Authentication authentication) {
         return lists.locations(authentication);
@@ -49,6 +66,11 @@ public class PetListController {
     @GetMapping(value = "/locations", params = "view=compact")
     public List<MapPoint> points(Authentication authentication) {
         return lists.points(authentication);
+    }
+
+    @GetMapping(value = "/locations", params = {"view=compact", "context=dashboard"})
+    public List<DashboardPoint> dashboardPoints(Authentication authentication) {
+        return lists.dashboardPoints(authentication);
     }
 
     @GetMapping("/walk-distance/week")

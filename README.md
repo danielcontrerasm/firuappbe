@@ -362,7 +362,17 @@ The [OpenAPI contract](docs/oficial/openapi.json) and [FIR-API reference](docs/o
 
 Both list endpoints return the full array by default. Use `GET /api/pets?view=compact` for cards with `id`, `name`, `type`, `race`, `status`, `statusLabel` and `neighborhood`. Pages start at 0 with 50 pets by default and a maximum of 100. Owned and permanently shared pets precede temporary grants, ordered by ID within each group. Admins see all pets by ID. Temporary access without location permission omits geographic information.
 
-Use `GET /api/pets/locations?view=compact` for map points with `id`, `petId`, `petName`, `latitude`, `longitude`, `timestamp`, `batteryPercent` and `batteryVoltage`. Both location views include only owned or permanently shared pets with a fix. The newest timestamp wins, then the highest ID. The compact map skips reverse geocoding.
+Use `GET /api/pets/locations?view=compact` for map points with `id`, `petId`, `petName`, `latitude`, `longitude`, `timestamp`, `batteryPercent` and `batteryVoltage`. All location views include only owned or permanently shared pets with a fix. The newest timestamp wins, then the highest ID. The basic compact map skips reverse geocoding.
+
+The dashboard and pet directory opt into additional fields with the `context` parameter.
+
+| Request | Purpose |
+| --- | --- |
+| `GET /api/pets?view=compact&context=dashboard` | Returns the authorized page with profile fields, city and neighborhood where permitted, and the caller's `canManage` flag. |
+| `GET /api/pets/locations?view=compact&context=dashboard` | Adds address, city and neighborhood to compact GPS points for map labels. |
+| `GET /api/pets?view=compact&context=directory` | Returns manageable pets from the requested page, including age, weight, owner name and creation date. Skips the location query. |
+
+Both pet projections include `imageUrl` (null when absent) and omit tracker identifiers and owner email. Before editing, fetch `GET /api/pets/{id}` to preserve the IMEI and terminal ID on update. The mobile directory reads the basic compact location feed for battery and connectivity.
 
 Lists use stored address fields first. Successful reverse lookups share a local cache by exact coordinates (2,000 entries, 15 minutes). Once one second has elapsed the list only uses cached or stored addresses. A lookup already in progress may take longer. Configure `geocoding.nominatim.connect-timeout` and `geocoding.nominatim.read-timeout` (defaults 750 ms and 1500 ms). Missing addresses can be retried on refresh. The server logs list timings at DEBUG in `HttpRequestMetricsService` and uses WARN for 5xx or requests taking at least one second.
 
