@@ -19,6 +19,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ExtendWith(OutputCaptureExtension.class)
 class PetListControllerTest {
     @Test
+    void dashboardGeofenceFailureHidesDatabaseDetails(CapturedOutput output) throws Exception {
+        PetListService lists = mock(PetListService.class);
+        when(lists.dashboardGeofences(null)).thenThrow(new DataAccessResourceFailureException("sensitive-query"));
+        var mvc = MockMvcBuilders.standaloneSetup(new DashboardGeofenceController(lists))
+                .addFilters(new HttpRequestMetricsService()).build();
+        mvc.perform(get("/api/geofences/dashboard?extra=private-value"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.error").value("Unable to load pet data"));
+        assertThat(output.getAll()).contains("pet_list path=/api/geofences/dashboard compact=false status=500 elapsedMs=")
+                .doesNotContain("private-value", "sensitive-query");
+    }
+
+    @Test
     void failureLogsDurationAndStatusWithoutSqlOrQueryString(CapturedOutput output) throws Exception {
         PetListService lists = mock(PetListService.class);
         when(lists.points(null)).thenThrow(new DataAccessResourceFailureException("sensitive-query"));
