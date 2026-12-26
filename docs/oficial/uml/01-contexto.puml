@@ -1,0 +1,27 @@
+@startuml
+top to bottom direction
+actor "Dueño o cuidador" as Own
+actor "Voluntario" as Member
+actor "Paseador" as Walker
+actor "Administrador" as Admin
+component "Collar GPS" as GPS
+rectangle "FiruApp" {
+  component "Panel web" as Web
+  component "Backend de FiruApp" as App
+}
+component "Cliente externo" as Front
+component "SMTP o API de Gmail" as Mail
+component "Twilio" as SMS
+component "Nominatim" as Geo
+
+Own --> Web : mascotas
+Member --> Web : grupos y chat
+Walker --> Web : reservas
+Admin --> Web : gestión
+Web --> App : REST
+Front --> App : REST y STOMP
+GPS --> App : tramas TCP
+App --> Mail : correo
+App --> SMS : SMS y WhatsApp
+App --> Geo : coordenadas
+@enduml

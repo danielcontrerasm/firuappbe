@@ -1,0 +1,33 @@
+@startuml
+hide footbox
+actor "Persona" as P
+participant "Cliente" as UI
+participant "Listados" as L
+database "PostgreSQL" as DB
+P -> UI : Abrir tarjetas y resumen de semana
+par Página de tarjetas
+  UI -> L : GET /api/pets?view=compact\n&page=0&size=50
+  L -> DB : Mascotas visibles y último punto\nsi tiene permiso de ubicación
+  DB --> L : Una fila por mascota
+  L -> L : Resolver barrio si falta y es posible
+  L --> UI : 200 · PetCard[]
+else Resumen colectivo
+  UI -> L : GET /api/pets/walk-distance/week\n?page=0&size=50
+  L -> DB : Misma paginación y filtro de historial
+  opt Hay identificadores autorizados
+    L -> DB : Posiciones en la semana local
+    L -> L : Acumular kilómetros por mascota y día
+  end
+  L --> UI : 200 · objeto por ID o {}
+end
+UI -> UI : Cruzar por ID y descartar filas obsoletas
+note over UI,L
+  Cada petición evalúa permisos de nuevo.
+  Una clave ausente no equivale a cero kilómetros.
+end note
+opt La persona abre el mapa
+  UI -> L : GET /api/pets/locations?view=compact
+  L -> DB : Propias y compartidas permanentes con punto
+  L --> UI : 200 · MapPoint[] sin direcciones
+end
+@enduml

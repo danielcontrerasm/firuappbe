@@ -1,0 +1,53 @@
+@startuml
+entity "users" as U {
+  * id : bigint <<PK>>
+}
+entity "pet" as Pet {
+  * id : bigint <<PK>>
+}
+entity "search_group" as Team {
+  * id : bigint <<PK>>
+  --
+  pet_id <<FK>>
+  created_by <<FK>>
+  group_name
+  visibility
+  status
+}
+entity "volunteer" as Member {
+  * id : bigint <<PK>>
+  --
+  user_id <<FK>>
+  search_group_id <<FK>>
+  active
+  revoked
+  joined_at
+}
+entity "search_group_messages" as Msg {
+  * id : bigint <<PK>>
+  --
+  * search_group_id <<FK>>
+  * sender_id <<FK>>
+  * body
+  created_at
+}
+entity "volunteer_rejoin_requests" as Rejoin {
+  * id : bigint <<PK>>
+  --
+  * volunteer_id <<FK>>
+  * search_group_id <<FK>>
+  reviewed_by <<FK>>
+  * status
+  * created_at
+  resolved_at
+}
+Pet |o--o{ Team
+U |o--o{ Team : created_by
+U |o--o{ Member : user_id
+Team |o--o{ Member
+Team ||--o{ Msg
+U ||--o{ Msg : sender_id
+Member ||--o{ Rejoin
+Team ||--o{ Rejoin
+U |o--o{ Rejoin : reviewed_by
+@enduml

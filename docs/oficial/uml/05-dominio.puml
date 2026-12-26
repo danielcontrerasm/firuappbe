@@ -1,0 +1,55 @@
+@startuml
+class User {
+  -id : Long
+  -role : Role
+  -plan : Plan
+}
+class TemporaryPetAccess {
+  -startsAt : Instant
+  -acceptedAt : Instant
+  -expiresAt : Instant
+  -canViewLocation : Boolean
+  -canViewHistory : Boolean
+}
+class Pet {
+  -id : Long
+  -terminalId : String
+  -status : Status
+}
+class DogWalkerProfile {
+  -active : Boolean
+  -approvalStatus : ApprovalStatus
+}
+class WalkRequest {
+  -requestedStart : LocalDateTime
+  -ownerConfirmedAt : Instant
+  -durationMinutes : Integer
+  +effectiveDurationMinutes() : Integer
+}
+class DogWalk {
+  -startedAt : Instant
+  -completedAt : Instant
+  -status : Status
+}
+class Location {
+  -timestamp : LocalDateTime
+  -trackerRecorded : boolean
+}
+class DogWalkPosition {
+  -recordedAt : Instant
+  -latitude : double
+  -longitude : double
+}
+User "1" -- "0..1" DogWalkerProfile : cuenta
+User "1" -- "0..*" TemporaryPetAccess : invitado
+Pet "1" -- "0..*" TemporaryPetAccess
+User "0..1" -- "0..*" Pet : dueño
+DogWalkerProfile "1" -- "0..*" WalkRequest
+Pet "0..1" -- "0..*" WalkRequest
+WalkRequest "0..1" -- "0..1" DogWalk : reserva
+Pet "0..1" -- "0..*" DogWalk
+Pet "0..1" -- "0..*" Location : historial
+DogWalk "1" -- "0..*" DogWalkPosition
+User "0..1" -- "0..*" DogWalk : inició directamente
+DogWalk "0..*" -- "0..*" Location : /ruta del collar
+@enduml

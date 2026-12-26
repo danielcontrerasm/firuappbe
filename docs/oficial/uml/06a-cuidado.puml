@@ -1,0 +1,25 @@
+@startuml
+left to right direction
+actor "Visitante" as V
+actor "Dueño" as D
+actor "Cuidador temporal" as C
+actor "Collar GPS" as GPS
+rectangle "FiruApp  /  Cuidado y seguimiento" {
+  usecase "CU-01\nCrear y verificar cuenta" as UC1
+  usecase "CU-02\nGestionar mascotas y\nconsultar ubicaciones" as UC2
+  usecase "CU-03\nConceder o aceptar\nacceso temporal" as UC3
+  usecase "CU-08\nRegistrar paseo directo" as UC8
+  usecase "CU-10\nConsultar o exportar\nrecorridos" as UC10
+  usecase "CU-04\nReportar posición" as UC4
+  usecase "CU-05\nGestionar zonas\ny consultar alertas" as UC5
+}
+V -- UC1
+D -- UC2
+D -- UC3
+C -- UC3
+C -- UC8
+D -- UC8
+D -- UC10
+GPS -- UC4
+D -- UC5
+@enduml

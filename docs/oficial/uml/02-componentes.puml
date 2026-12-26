@@ -1,0 +1,35 @@
+@startuml
+component "Acceso HTTP\nSecurityFilterChain" as Sec
+component "Entrada de dispositivos\nNetty" as Listener
+component "API REST\nSpring MVC" as API
+component "Identidad, planes\ny permisos" as Auth
+component "Mascotas y rutas" as Pets
+component "Ingesta GPS" as GPS
+component "Grupos, miembros\ny chat" as Groups
+component "Paseos directos\ny reservas" as Walks
+component "Geocercas\ny alertas" as Fences
+component "Persistencia\nSpring Data JPA" as Data
+component "Notificaciones" as Notify
+component "Broker STOMP" as Broker
+component "Canales externos\nCorreo y Twilio" as Channels
+
+Sec ..> API
+Listener ..> GPS
+API ..> Auth
+API ..> Pets
+API ..> Groups
+API ..> Walks
+API ..> Fences
+Pets ..> GPS : posición manual
+GPS ..> Fences : evaluación
+GPS ..> Data
+Auth ..> Data
+Pets ..> Data
+Groups ..> Data
+Walks ..> Data
+Fences ..> Data
+Groups ..> Notify : tras confirmar
+Fences ..> Notify
+Notify ..> Broker
+Notify ..> Channels
+@enduml

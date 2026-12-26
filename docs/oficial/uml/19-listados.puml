@@ -1,0 +1,31 @@
+@startuml
+start
+:Identificar al usuario;
+if (¿Mapa?) then (sí)
+  :Unir mascotas propias y compartidas\npermanentes, incluso para ADMIN;
+  :JOIN LATERAL por mascota\nÚltimo punto por fecha e id\nOmitir mascotas sin posición;
+  :Ordenar por mascota y cerrar;
+  if (¿Compacto?) then (sí)
+    :Devolver puntos;
+    stop
+  endif
+else (no)
+  if (¿ADMIN?) then (sí)
+    :Ordenar todas\npor id;
+  else (no)
+    :Unir permanentes y temporales\naceptados y vigentes;
+    :Consolidar permisos con bool_or\nOrdenar por permanencia e id;
+  endif
+  :Aplicar LIMIT y OFFSET;
+  if (¿Distancia semanal?) then (sí)
+    :Filtrar por permiso\nde historial;
+    :Si quedan mascotas,\nsumar los trayectos\npor mascota y día;
+    stop
+  else (no)
+    :LEFT JOIN LATERAL\nÚltimo punto por fecha e id\nsolo con permiso;
+    :Cerrar la consulta;
+  endif
+endif
+:Conservar direcciones disponibles\nResolver faltantes con coordenadas\nAl agotarse el presupuesto, solo caché;
+stop
+@enduml

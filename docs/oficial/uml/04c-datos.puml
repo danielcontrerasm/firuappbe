@@ -1,0 +1,66 @@
+@startuml
+entity "users" as U {
+  * id : bigint <<PK>>
+}
+entity "pet" as Pet {
+  * id : bigint <<PK>>
+}
+entity "dog_walker_profiles" as Profile {
+  * id : bigint <<PK>>
+  --
+  * user_id <<FK, UQ>>
+  approval_status
+  active
+}
+entity "walk_requests" as Booking {
+  * id : bigint <<PK>>
+  --
+  * owner_id <<FK>>
+  * walker_profile_id <<FK>>
+  pet_id <<FK>>
+  requested_start
+  owner_confirmed_at
+  duration_minutes
+  status
+}
+entity "walk_messages" as Msg {
+  * id : bigint <<PK>>
+  --
+  * walk_request_id <<FK>>
+  * sender_id <<FK>>
+  * body
+  created_at
+}
+entity "dog_walks" as Walk {
+  * id : bigint <<PK>>
+  --
+  * owner_id <<FK>>
+  started_by_id <<FK>>
+  pet_id <<FK>>
+  walk_request_id <<FK, UQ>>
+  walker_profile_id <<FK>>
+  started_at
+  completed_at
+  status
+}
+entity "dog_walk_positions" as Pos {
+  * id : bigint <<PK>>
+  --
+  * dog_walk_id <<FK>>
+  * latitude
+  * longitude
+  recorded_at
+}
+U ||--o| Profile
+Profile ||--o{ Booking
+U ||--o{ Booking : owner_id
+Pet |o--o{ Booking
+Booking ||--o{ Msg
+U ||--o{ Msg : sender_id
+Booking |o--o| Walk
+Profile |o--o{ Walk
+Pet |o--o{ Walk
+U ||--o{ Walk : owner_id
+U |o--o{ Walk : started_by_id
+Walk ||--o{ Pos
+@enduml
