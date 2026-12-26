@@ -55,7 +55,7 @@ class GroupDeletionGuardTest {
     void foreignKeyFailureDuringWalkerAccountDeletionReturnsConflict() {
         DogWalkerProfileRepository profiles = mock(DogWalkerProfileRepository.class);
         UserRepository users = mock(UserRepository.class);
-        WalkerMarketplaceService service = new WalkerMarketplaceService(profiles, null, null, null, null, users,
+        WalkerMarketplaceService service = new WalkerMarketplaceService(profiles, null, null, null, null, null, users,
                 null, null, null);
         User user = User.builder().id(8L).build();
         DogWalkerProfile profile = DogWalkerProfile.builder().id(5L).user(user).build();

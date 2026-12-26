@@ -11,6 +11,8 @@ import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkPositionResponse;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkQuoteRequest;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkRequestCreateRequest;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkRequestResponse;
+import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkStopRequest;
+import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkStopResponse;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkerApplicationRequest;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkerCardResponse;
 import com.example.pettracker.service.WalkerMarketplaceService;
@@ -150,6 +152,23 @@ public class WalkerMarketplaceController {
             @RequestBody WalkPositionRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(walkerMarketplaceService.addWalkPosition(authentication, id, request));
+    }
+
+    @PostMapping("/dog-walks/{id}/pause")
+    public DogWalkResponse pauseDogWalk(Authentication authentication, @PathVariable Long id) {
+        return walkerMarketplaceService.setWalkPaused(authentication, id, true);
+    }
+
+    @PostMapping("/dog-walks/{id}/resume")
+    public DogWalkResponse resumeDogWalk(Authentication authentication, @PathVariable Long id) {
+        return walkerMarketplaceService.setWalkPaused(authentication, id, false);
+    }
+
+    @PostMapping("/dog-walks/{id}/stops")
+    public ResponseEntity<WalkStopResponse> addDogWalkStop(
+            Authentication authentication, @PathVariable Long id, @RequestBody WalkStopRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(walkerMarketplaceService.addWalkStop(authentication, id, request));
     }
 
     @PostMapping("/dog-walks/{id}/complete")

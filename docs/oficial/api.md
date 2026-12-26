@@ -1,10 +1,10 @@
 # Guía de integración de FiruApp
 
-**FIR-API · 1.0-rc.3 · 26 de diciembre de 2026 · Para revisión**
+**FIR-API · 1.0-rc.4 · 26 de diciembre de 2026 · Para revisión**
 
-La revisión `47da9b7` ofrece **89 operaciones HTTP en 72 rutas**. Los 15 [controladores](../../src/main/java/com/example/pettracker/controller/) implementan 100 métodos Java. Cuatro operaciones eligen el método según el tipo de cuerpo y otras cuatro según los parámetros de consulta. Se excluyen los recursos estáticos, las peticiones técnicas `OPTIONS` y la negociación de SockJS. El servidor TCP de los collares tiene un protocolo independiente.
+La revisión `47da9b7 + a45d0b9` ofrece **92 operaciones HTTP en 75 rutas**. Los 15 [controladores](../../src/main/java/com/example/pettracker/controller/) implementan 103 métodos Java. Cuatro operaciones eligen el método según el tipo de cuerpo y otras cuatro según los parámetros de consulta. Se excluyen los recursos estáticos, las peticiones técnicas `OPTIONS` y la negociación de SockJS. El servidor TCP de los collares tiene un protocolo independiente.
 
-El [contrato OpenAPI](openapi.json) sigue [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html). Incluye seguridad, parámetros, cuerpos y resultados por operación. El PDF incorpora la referencia de operaciones y los 70 esquemas. Los ejemplos ilustran el contrato actual. La sección 9 distingue los resultados por revisión, incluidos los 23 intercambios de `18b742e` y los 142 de `ae182f1`. [FIR-DB](base-datos.md) describe la persistencia de `ae182f1`.
+El [contrato OpenAPI](openapi.json) sigue [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html). Incluye seguridad, parámetros, cuerpos y resultados por operación. El contrato incluye 72 esquemas. Los ejemplos ilustran el contrato actual. La sección 9 distingue los resultados por revisión, incluidos los 23 intercambios de `18b742e` y los 142 de `ae182f1`. [FIR-DB](base-datos.md) describe la persistencia de `ae182f1`.
 
 ## 1. Primera integración
 
@@ -197,7 +197,7 @@ Cuando el punto se encuentra dentro de al menos una zona habilitada se evita la 
 
 [WebSocketConfig](../../src/main/java/com/example/pettracker/config/WebSocketConfig.java) expone SockJS en `/ws` y un broker STOMP en memoria bajo `/topic`. [NotificationService](../../src/main/java/com/example/pettracker/service/NotificationService.java) publica texto en `/topic/alerts/{ownerId}`. El cliente puede escuchar, actualizar la bandeja con `GET /api/alerts` al reconectar y retirar la suscripción al cerrar sesión. `DELETE /api/alerts/{id}` cambia el estado persistido a `CLOSED`.
 
-**Revisión pendiente de privacidad.** El acceso HTTP a `/ws/**` es público y el punto SockJS declara un patrón de origen amplio. El código revisado no demuestra una autorización por destinatario de `SUBSCRIBE`. Verificar identidad, origen y pertenencia al canal antes de tratarlo como privado. Probar también la entrega entre réplicas. El broker local carece de un historial duradero y los intentos de correo o teléfono pueden fallar independientemente de la alerta guardada.
+Enviar `Authorization: Bearer <token>` en las cabeceras STOMP de `CONNECT`. Obtener el identificador numérico mediante `GET /api/me` y usarlo en `SUBSCRIBE`. El servidor solo admite el canal del usuario autenticado. Para clientes previos que usan su propio correo en la ruta, el servidor lo traduce al identificador numérico. Probar también la entrega entre réplicas. El broker local carece de un historial duradero y los intentos de correo o teléfono pueden fallar independientemente de la alerta guardada.
 
 ## 5. Grupos de búsqueda y chat
 
@@ -275,7 +275,17 @@ El directorio devuelve perfiles aprobados y activos. Usar el `id` de la ficha de
 1. Crear una solicitud con `walkerProfileId`. Si lleva `petId`, debe ser una mascota del solicitante. `requestedStart` representa hora local. Con mascota y sin duración se asignan 60 minutos.
 2. Cotizar o rechazar mediante `PUT /api/walk-requests/{id}/quote`. El paseador puede ajustar la propuesta mientras siga pendiente o en negociación.
 3. El dueño confirma mediante `PUT /api/walk-requests/{id}/decision` y `{"status":"ACCEPTED"}`. Un ADMIN ajeno a la reserva carece del permiso de confirmación. La cancelación en curso cambia ambos estados.
-4. El inicio devuelve el ID del paseo. Usar este identificador para `/api/dog-walks/{id}/positions` y `/complete`. Conservar el ID de solicitud para los mensajes y para `/api/walk-requests/{id}/pet`.
+4. El inicio devuelve el ID del paseo. Usar este identificador para las acciones bajo `/api/dog-walks/{id}`. Conservar el ID de solicitud para los mensajes y para `/api/walk-requests/{id}/pet`.
+
+El paseador asignado o ADMIN puede enviar `POST /pause` y `POST /resume` sin cuerpo. Las respuestas muestran `PAUSED` e `IN_PROGRESS`, respectivamente. Repetir la misma acción conserva el estado. Durante una pausa, `POST /positions` devuelve 409 y se permite finalizar con `POST /complete`. La reserva sigue en curso y la pausa no amplía el permiso para leer la ficha.
+
+Para registrar una parada, enviar `POST /stops` con una nota y, opcionalmente, latitud y longitud juntas. El siguiente ejemplo registra una parada sin ubicación.
+
+```json
+{"note":"Agua","clientRequestId":"stop-1"}
+```
+
+Si se pierde la respuesta, repetir el mismo cuerpo con la misma clave. El servidor devuelve 201 con el ID original. Cambiar los datos de la misma clave en ese paseo devuelve 409. Sin clave, cada solicitud aceptada crea una parada. `GET /api/dog-walks/{id}` incluye `stops` por ID ascendente. Las paradas no añaden puntos al recorrido.
 
 ![Secuencia de reserva, comprobación de acceso del paseador y cierre](figuras/11-reserva.svg)
 
@@ -336,6 +346,12 @@ El contrato enumera respuestas relevantes de la aplicación. Proxies y transport
 
 ## 9. Evidencia y mantenimiento
 
+### Integración de geocercas, paseos y alertas
+
+Las 284 pruebas Java pasaron con PostGIS tanto al crear el esquema con Hibernate como al migrar la base de la revisión anterior mediante `schema.sql`.
+
+**Ampliación de paseos reservados.** Las tres operaciones nuevas tienen su propia muestra en `x-prueba-local`. Las cinco pruebas de [WalkConfirmationIntegrationTest](../../src/test/java/com/example/pettracker/controller/WalkConfirmationIntegrationTest.java) con MockMvc y PostGIS comprobaron seis respuestas de pausa, seis de reanudación y doce de parada, incluidos dos envíos simultáneos con la misma clave. Estas 24 respuestas se distinguen por `x-fuente-prueba-local` y `x-revision-prueba-local` (`a45d0b9`) y quedan fuera de los 142 intercambios históricos.
+
 ### Verificación de la revisión 47da9b7
 
 El inventario de anotaciones Java identifica 100 métodos para 89 operaciones en 72 rutas. El contrato contiene 70 esquemas, incluido `DashboardGeofence`. Las variantes de cuerpo, vista y contexto comparten operación. Los ejemplos del contrato describen los formatos de esta edición. Su validación estática comprueba la forma de los datos.
@@ -376,4 +392,4 @@ El campo `x-revision-prueba-local` identifica la revisión de cada recuento publ
 3. Importar el contrato, preparar cuentas de dueño, miembro, paseador y ADMIN, y usar los ID devueltos. Recorrer la aceptación de invitaciones, pérdida y recuperación de acceso, avisos, grupos y reservas. Comprobar los estados después de cada escritura, los reintentos concurrentes, las respuestas con y sin `Prefer`, y cada combinación documentada de vista y contexto.
 4. Registrar revisión y recuentos nuevos antes de reemplazar `x-prueba-local`. Conservar `operationId` si la operación sigue siendo compatible. Revisar los cambios de campos, permisos, orden y códigos con los consumidores y regenerar el PDF desde la misma fuente.
 
-Quedan pendientes la autorización de suscripciones por destinatario, la exposición de coordenadas por la ruta de barrio para cuentas sin permiso de ubicación, los datos de contacto en el directorio público y la política de planes en registro. La muestra de `ae182f1` cubre los éxitos de las 88 operaciones de esa revisión y una selección de fallos. La entrega externa, el tráfico real, la coordinación entre réplicas y la compatibilidad de todos los clientes requieren pruebas específicas.
+Quedan pendientes la exposición de coordenadas por la ruta de barrio para cuentas sin permiso de ubicación, los datos de contacto en el directorio público y la política de planes en registro. La muestra de `ae182f1` cubre los éxitos de las 88 operaciones de esa revisión y una selección de fallos. La entrega externa, el tráfico real, la coordinación entre réplicas y la compatibilidad de todos los clientes requieren pruebas específicas.

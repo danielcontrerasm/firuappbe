@@ -11,10 +11,13 @@ import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkPositionResponse;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkQuoteRequest;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkRequestCreateRequest;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkRequestResponse;
+import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkStopRequest;
+import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkStopResponse;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkerApplicationRequest;
 import com.example.pettracker.dto.WalkerMarketplaceDtos.WalkerCardResponse;
 import com.example.pettracker.entity.DogWalk;
 import com.example.pettracker.entity.DogWalkPosition;
+import com.example.pettracker.entity.DogWalkStop;
 import com.example.pettracker.entity.DogWalkerProfile;
 import com.example.pettracker.entity.Pet;
 import com.example.pettracker.entity.User;
@@ -22,6 +25,7 @@ import com.example.pettracker.entity.WalkMessage;
 import com.example.pettracker.entity.WalkRequest;
 import com.example.pettracker.repository.DogWalkPositionRepository;
 import com.example.pettracker.repository.DogWalkRepository;
+import com.example.pettracker.repository.DogWalkStopRepository;
 import com.example.pettracker.repository.DogWalkerProfileRepository;
 import com.example.pettracker.repository.PetRepository;
 import com.example.pettracker.repository.UserRepository;
@@ -30,6 +34,7 @@ import com.example.pettracker.repository.WalkRequestRepository;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -57,6 +62,7 @@ public class WalkerMarketplaceService {
     private final WalkMessageRepository walkMessageRepository;
     private final DogWalkRepository dogWalkRepository;
     private final DogWalkPositionRepository dogWalkPositionRepository;
+    private final DogWalkStopRepository dogWalkStopRepository;
     private final UserRepository userRepository;
     private final PetRepository petRepository;
     private final CurrentUserService currentUserService;
@@ -68,6 +74,7 @@ public class WalkerMarketplaceService {
             WalkMessageRepository walkMessageRepository,
             DogWalkRepository dogWalkRepository,
             DogWalkPositionRepository dogWalkPositionRepository,
+            DogWalkStopRepository dogWalkStopRepository,
             UserRepository userRepository,
             PetRepository petRepository,
             CurrentUserService currentUserService,
@@ -77,6 +84,7 @@ public class WalkerMarketplaceService {
         this.walkMessageRepository = walkMessageRepository;
         this.dogWalkRepository = dogWalkRepository;
         this.dogWalkPositionRepository = dogWalkPositionRepository;
+        this.dogWalkStopRepository = dogWalkStopRepository;
         this.userRepository = userRepository;
         this.petRepository = petRepository;
         this.currentUserService = currentUserService;
@@ -388,6 +396,7 @@ public class WalkerMarketplaceService {
                     .filter(walk -> walk.getStatus() == DogWalk.Status.IN_PROGRESS)
                     .ifPresent(walk -> {
                         walk.setStatus(DogWalk.Status.CANCELLED);
+                        walk.setPausedAt(null);
                         walk.setCompletedAt(now);
                     });
         }
@@ -477,25 +486,63 @@ public class WalkerMarketplaceService {
         return toDogWalkResponse(saved);
     }
 
-    public DogWalkResponse completeWalk(Authentication authentication, Long dogWalkId) {
-        User current = currentUserService.require(authentication);
-        WalkRequest walkRequest = lockRequestForDogWalk(dogWalkId);
-        DogWalk dogWalk = findDogWalk(dogWalkId);
-        assertDogWalkAccess(current, dogWalk);
-
-        if (!current.getId().equals(dogWalk.getWalkerProfile().getUser().getId())
-                && current.getRole() != User.Role.ADMIN) {
-            throw new RuntimeException("Only the assigned walker can complete the walk");
+    public DogWalkResponse setWalkPaused(Authentication authentication, Long dogWalkId, boolean paused) {
+        DogWalk walk = lockAssignedWalk(authentication, dogWalkId);
+        requireActive(walk);
+        if ((walk.getPausedAt() != null) != paused) {
+            Instant now = Instant.now();
+            walk.setPausedAt(paused ? now : null);
+            walk.getWalkRequest().setUpdatedAt(now);
         }
+        return toDogWalkResponse(walk);
+    }
 
+    public WalkStopResponse addWalkStop(Authentication authentication, Long dogWalkId, WalkStopRequest request) {
+        DogWalk walk = lockAssignedWalk(authentication, dogWalkId);
+        String note = request.note() == null ? "" : request.note().strip();
+        if (note.isEmpty() || note.length() > 1000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La nota debe tener entre 1 y 1000 caracteres");
+        }
+        Double latitude = request.latitude();
+        Double longitude = request.longitude();
+        if ((latitude == null) != (longitude == null) || (latitude != null &&
+                (!Double.isFinite(latitude) || Math.abs(latitude) > 90
+                        || !Double.isFinite(longitude) || Math.abs(longitude) > 180))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Coordenadas de parada inválidas");
+        }
+        String key = request.clientRequestId();
+        if (key != null) {
+            if (key.isBlank() || key.length() > 64) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Identificador de parada inválido");
+            }
+            // A successful response may have been lost before the walk ended.
+            var previous = dogWalkStopRepository.findByDogWalkIdAndClientRequestId(dogWalkId, key);
+            if (previous.isPresent()) {
+                DogWalkStop stop = previous.get();
+                if (!note.equals(stop.getNote()) || !Objects.equals(latitude, stop.getLatitude())
+                        || !Objects.equals(longitude, stop.getLongitude())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "La parada ya se registró con otros datos");
+                }
+                return toWalkStopResponse(stop);
+            }
+        }
+        requireActive(walk);
+        DogWalkStop stop = dogWalkStopRepository.save(DogWalkStop.builder()
+                .dogWalk(walk).clientRequestId(key).note(note).latitude(latitude).longitude(longitude)
+                .recordedAt(Instant.now()).build());
+        return toWalkStopResponse(stop);
+    }
+
+    public DogWalkResponse completeWalk(Authentication authentication, Long dogWalkId) {
+        DogWalk dogWalk = lockAssignedWalk(authentication, dogWalkId);
+        WalkRequest walkRequest = dogWalk.getWalkRequest();
         if (dogWalk.getStatus() == DogWalk.Status.COMPLETED && walkRequest.getStatus() == WalkRequest.Status.COMPLETED) {
             return toDogWalkResponse(dogWalk);
         }
-        if (dogWalk.getStatus() != DogWalk.Status.IN_PROGRESS || walkRequest.getStatus() != WalkRequest.Status.IN_PROGRESS) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "El paseo no está en curso");
-        }
+        requireActive(dogWalk);
         Instant now = Instant.now();
         dogWalk.setStatus(DogWalk.Status.COMPLETED);
+        dogWalk.setPausedAt(null);
         dogWalk.setCompletedAt(now);
         DogWalk saved = dogWalkRepository.save(dogWalk);
 
@@ -507,17 +554,10 @@ public class WalkerMarketplaceService {
     }
 
     public WalkPositionResponse addWalkPosition(Authentication authentication, Long dogWalkId, WalkPositionRequest request) {
-        User current = currentUserService.require(authentication);
-        WalkRequest walkRequest = lockRequestForDogWalk(dogWalkId);
-        DogWalk dogWalk = findDogWalk(dogWalkId);
-        assertDogWalkAccess(current, dogWalk);
-
-        if (!current.getId().equals(dogWalk.getWalkerProfile().getUser().getId())
-                && current.getRole() != User.Role.ADMIN) {
-            throw new RuntimeException("Only the assigned walker can send location updates");
-        }
-        if (dogWalk.getStatus() != DogWalk.Status.IN_PROGRESS || walkRequest.getStatus() != WalkRequest.Status.IN_PROGRESS) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "El paseo no está en curso");
+        DogWalk dogWalk = lockAssignedWalk(authentication, dogWalkId);
+        requireActive(dogWalk);
+        if (dogWalk.getPausedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Reanuda el paseo antes de enviar la posición");
         }
 
         DogWalkPosition position = dogWalkPositionRepository.save(DogWalkPosition.builder()
@@ -534,7 +574,9 @@ public class WalkerMarketplaceService {
         User current = currentUserService.require(authentication);
         DogWalk dogWalk = findDogWalk(dogWalkId);
         assertDogWalkAccess(current, dogWalk);
-        return toDogWalkResponse(dogWalk);
+        List<WalkStopResponse> stops = dogWalkStopRepository.findByDogWalkIdOrderByIdAsc(dogWalkId)
+                .stream().map(this::toWalkStopResponse).toList();
+        return toDogWalkResponse(dogWalk, stops);
     }
 
     @Transactional(readOnly = true)
@@ -624,9 +666,19 @@ public class WalkerMarketplaceService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Solicitud de paseo no encontrada"));
     }
 
-    private WalkRequest lockRequestForDogWalk(Long dogWalkId) {
-        return walkRequestRepository.findForUpdateByDogWalkId(dogWalkId)
+    private DogWalk lockAssignedWalk(Authentication authentication, Long dogWalkId) {
+        User current = currentUserService.require(authentication);
+        // All marketplace writes, including owner cancellation, serialize on the booking.
+        WalkRequest booking = walkRequestRepository.findForUpdateByDogWalkId(dogWalkId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Paseo no encontrado"));
+        assertWalkerOwnsRequest(current, booking);
+        return findDogWalk(dogWalkId);
+    }
+
+    private void requireActive(DogWalk walk) {
+        if (walk.getStatus() != DogWalk.Status.IN_PROGRESS || walk.getWalkRequest().getStatus() != WalkRequest.Status.IN_PROGRESS) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El paseo no está en curso");
+        }
     }
 
     private boolean isAwaitingDecision(WalkRequest request) {
@@ -775,12 +827,13 @@ public class WalkerMarketplaceService {
     }
 
     private DogWalkResponse toDogWalkResponse(DogWalk dogWalk) {
-        return toDogWalkResponse(
-                dogWalk,
-                dogWalkPositionRepository.findTopByDogWalkIdOrderByRecordedAtDesc(dogWalk.getId())
-                        .map(position -> Map.of(dogWalk.getId(), position))
-                        .orElseGet(Map::of)
-        );
+        return toDogWalkResponse(dogWalk, null);
+    }
+
+    private DogWalkResponse toDogWalkResponse(DogWalk dogWalk, List<WalkStopResponse> stops) {
+        DogWalkPosition last = dogWalkPositionRepository.findTopByDogWalkIdOrderByRecordedAtDesc(dogWalk.getId())
+                .orElse(null);
+        return toDogWalkResponse(dogWalk, last, stops);
     }
 
     private List<DogWalkResponse> toDogWalkResponses(List<DogWalk> dogWalks) {
@@ -799,11 +852,11 @@ public class WalkerMarketplaceService {
                 ));
 
         return dogWalks.stream()
-                .map(dogWalk -> toDogWalkResponse(dogWalk, latestPositionsByWalkId))
+                .map(dogWalk -> toDogWalkResponse(dogWalk, latestPositionsByWalkId.get(dogWalk.getId()), null))
                 .toList();
     }
 
-    private DogWalkResponse toDogWalkResponse(DogWalk dogWalk, Map<Long, DogWalkPosition> latestPositionsByWalkId) {
+    private DogWalkResponse toDogWalkResponse(DogWalk dogWalk, DogWalkPosition last, List<WalkStopResponse> stops) {
         return new DogWalkResponse(
                 dogWalk.getId(),
                 dogWalk.getWalkRequest() == null ? null : dogWalk.getWalkRequest().getId(),
@@ -816,11 +869,15 @@ public class WalkerMarketplaceService {
                 dogWalk.getAgreedPrice(),
                 dogWalk.getStartedAt(),
                 dogWalk.getCompletedAt(),
-                dogWalk.getStatus(),
-                Optional.ofNullable(latestPositionsByWalkId.get(dogWalk.getId()))
-                        .map(this::toWalkPositionResponse)
-                        .orElse(null)
+                dogWalk.getPausedAt() == null ? dogWalk.getStatus().name() : "PAUSED",
+                last == null ? null : toWalkPositionResponse(last),
+                stops
         );
+    }
+
+    private WalkStopResponse toWalkStopResponse(DogWalkStop stop) {
+        return new WalkStopResponse(stop.getId(), stop.getNote(), stop.getLatitude(), stop.getLongitude(),
+                stop.getRecordedAt());
     }
 
     private WalkPositionResponse toWalkPositionResponse(DogWalkPosition position) {

@@ -1,12 +1,13 @@
 package com.example.pettracker.dto;
 
-import com.example.pettracker.entity.DogWalk;
 import com.example.pettracker.entity.DogWalkerProfile;
 import com.example.pettracker.entity.User;
 import com.example.pettracker.entity.WalkRequest;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 import lombok.Data;
 
 public class WalkerMarketplaceDtos {
@@ -75,6 +76,10 @@ public class WalkerMarketplaceDtos {
         private double latitude;
         private double longitude;
     }
+
+    public record WalkStopRequest(String note, Double latitude, Double longitude, String clientRequestId) {}
+
+    public record WalkStopResponse(Long id, String note, Double latitude, Double longitude, Instant recordedAt) {}
 
     public record CurrentUserResponse(
             Long id,
@@ -145,8 +150,9 @@ public class WalkerMarketplaceDtos {
             BigDecimal agreedPrice,
             Instant startedAt,
             Instant completedAt,
-            DogWalk.Status status,
-            WalkPositionResponse lastPosition
+            String status,
+            WalkPositionResponse lastPosition,
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<WalkStopResponse> stops
     ) {}
 
     public record WalkPositionResponse(
