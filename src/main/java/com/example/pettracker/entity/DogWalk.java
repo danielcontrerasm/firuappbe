@@ -46,6 +46,9 @@ public class DogWalk {
 
     private Instant startedAt;
 
+    // Paused bookings still reserve the pet and retain their IN_PROGRESS lifecycle.
+    private Instant pausedAt;
+
     private Instant completedAt;
 
     @Enumerated(EnumType.STRING)

@@ -3,9 +3,9 @@
   "info": {
     "title": "FiruApp · FIR-API",
     "version": "1.0.0-rc.2",
-    "description": "Contrato del backend 18b742e. Las 88 operaciones agrupan 99 métodos Java. Las URLs de invitación y verificación tienen efecto de escritura. Usar datos de ensayo y mantener las credenciales fuera del contrato. Las respuestas de seguridad o sin contenido pueden llegar sin JSON. Los nombres RF enlazan conceptualmente con docs/catalogo-requisitos.md.",
-    "x-revision": "18b742e",
-    "x-prueba-local": "Muestra histórica de 142 intercambios locales con datos sintéticos en ae182f1. Los recuentos por estado HTTP corresponden a esa revisión. Los ejemplos de vistas nuevas son ilustrativos."
+    "description": "Contrato del backend con pausas y paradas de paseos reservados. Las 91 operaciones agrupan 102 métodos Java. Las URLs de invitación y verificación tienen efecto de escritura. Usar datos de ensayo y mantener las credenciales fuera del contrato. Las respuestas de seguridad o sin contenido pueden llegar sin JSON. Los nombres RF enlazan conceptualmente con docs/catalogo-requisitos.md.",
+    "x-revision": "11be37d + pausas y paradas",
+    "x-prueba-local": "La muestra histórica de ae182f1 abarca 142 intercambios. Las tres operaciones nuevas de paseos reservados documentan por separado las 24 respuestas de WalkConfirmationIntegrationTest con MockMvc y PostGIS. Los ejemplos de vistas son ilustrativos."
   },
   "servers": [
     {
@@ -5579,7 +5579,7 @@
           "Paseos reservados"
         ],
         "summary": "Consultar un paseo",
-        "description": "Acceso requerido — Dueño, paseador asignado o ADMIN. Busca por ID del paseo. Es distinto del ID de solicitud. La denegación del servicio puede responder 400.",
+        "description": "Acceso requerido — Dueño, paseador asignado o ADMIN. Busca por ID del paseo. Es distinto del ID de solicitud. La denegación del servicio puede responder 400. Incluye stops por ID ascendente, con una lista vacía cuando no hay paradas.",
         "operationId": "WalkerMarketplace_getDogWalk",
         "x-controlador": "WalkerMarketplaceController",
         "x-metodos": [
@@ -5704,7 +5704,7 @@
           "Paseos reservados"
         ],
         "summary": "Añadir posición del paseador",
-        "description": "Acceso requerido — Paseador asignado o ADMIN. La solicitud y el paseo deben estar IN_PROGRESS. Cada envío agrega un punto con hora del servidor.",
+        "description": "Acceso requerido — Paseador asignado o ADMIN. La solicitud y el paseo deben estar IN_PROGRESS. Cada envío agrega un punto con hora del servidor. Durante la pausa devuelve 409.",
         "operationId": "WalkerMarketplace_addDogWalkPosition",
         "x-controlador": "WalkerMarketplaceController",
         "x-metodos": [
@@ -5772,13 +5772,220 @@
         }
       }
     },
+    "/api/dog-walks/{id}/pause": {
+      "post": {
+        "tags": [
+          "Paseos reservados"
+        ],
+        "summary": "Pausar un paseo reservado",
+        "description": "Acceso requerido — Paseador asignado o ADMIN. Devuelve PAUSED e impide agregar posiciones. La reserva permanece en curso y se pueden registrar paradas. Repetir la pausa conserva la hora original.",
+        "operationId": "WalkerMarketplace_pauseDogWalk",
+        "x-controlador": "WalkerMarketplaceController",
+        "x-metodos": [
+          "pauseDogWalk"
+        ],
+        "x-permiso": "Paseador asignado o ADMIN",
+        "x-requisitos": [
+          "RF-PSE-001",
+          "RF-PSE-004"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identificador de paseo.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DogWalkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          }
+        },
+        "x-prueba-local": {
+          "200": 4,
+          "403": 2
+        },
+        "x-fuente-prueba-local": "WalkConfirmationIntegrationTest · MockMvc y PostGIS · 2026-12-26"
+      }
+    },
+    "/api/dog-walks/{id}/resume": {
+      "post": {
+        "tags": [
+          "Paseos reservados"
+        ],
+        "summary": "Reanudar un paseo reservado",
+        "description": "Acceso requerido — Paseador asignado o ADMIN. Devuelve IN_PROGRESS y habilita el envío de posiciones. Si el paseo ya está en marcha devuelve su estado actual.",
+        "operationId": "WalkerMarketplace_resumeDogWalk",
+        "x-controlador": "WalkerMarketplaceController",
+        "x-metodos": [
+          "resumeDogWalk"
+        ],
+        "x-permiso": "Paseador asignado o ADMIN",
+        "x-requisitos": [
+          "RF-PSE-001",
+          "RF-PSE-004"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identificador de paseo.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DogWalkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          }
+        },
+        "x-prueba-local": {
+          "200": 2,
+          "403": 2,
+          "409": 2
+        },
+        "x-fuente-prueba-local": "WalkConfirmationIntegrationTest · MockMvc y PostGIS · 2026-12-26"
+      }
+    },
+    "/api/dog-walks/{id}/stops": {
+      "post": {
+        "tags": [
+          "Paseos reservados"
+        ],
+        "summary": "Registrar una parada del paseo",
+        "description": "Acceso requerido — Paseador asignado o ADMIN. Acepta una nota con o sin coordenadas durante el paseo, incluso en pausa. Repetir clientRequestId con los mismos datos devuelve el mismo ID con 201, incluso tras el cierre. Cambiar los datos para esa clave devuelve 409.",
+        "operationId": "WalkerMarketplace_addDogWalkStop",
+        "x-controlador": "WalkerMarketplaceController",
+        "x-metodos": [
+          "addDogWalkStop"
+        ],
+        "x-permiso": "Paseador asignado o ADMIN",
+        "x-requisitos": [
+          "RF-PSE-003",
+          "RF-PSE-004"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identificador de paseo.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalkStopRequest"
+              },
+              "example": {
+                "note": "Agua",
+                "clientRequestId": "stop-1"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Parada creada o recuperada tras un reintento.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalkStopResponse"
+                },
+                "example": {
+                  "id": 17,
+                  "note": "Agua",
+                  "latitude": null,
+                  "longitude": null,
+                  "recordedAt": "2026-12-26T14:30:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "415": {
+            "$ref": "#/components/responses/Http415"
+          }
+        },
+        "x-prueba-local": {
+          "201": 3,
+          "400": 4,
+          "403": 2,
+          "409": 3
+        },
+        "x-fuente-prueba-local": "WalkConfirmationIntegrationTest · MockMvc y PostGIS · 2026-12-26"
+      }
+    },
     "/api/dog-walks/{id}/complete": {
       "post": {
         "tags": [
           "Paseos reservados"
         ],
         "summary": "Completar paseo reservado",
-        "description": "Acceso requerido — Paseador asignado o ADMIN. Cambia simultáneamente solicitud y paseo a COMPLETED. Si ambos ya terminaron devuelve el resultado. Estados incompatibles producen 409.",
+        "description": "Acceso requerido — Paseador asignado o ADMIN. Cambia simultáneamente solicitud y paseo a COMPLETED. Si ambos ya terminaron devuelve el resultado. Estados incompatibles producen 409. Se puede completar un paseo en pausa.",
         "operationId": "WalkerMarketplace_completeDogWalk",
         "x-controlador": "WalkerMarketplaceController",
         "x-metodos": [
@@ -6922,6 +7129,7 @@
             "type": "string",
             "enum": [
               "IN_PROGRESS",
+              "PAUSED",
               "COMPLETED",
               "CANCELLED",
               null
@@ -6942,6 +7150,13 @@
               }
             ],
             "description": "Última posición del paseador si se ha recibido alguna."
+          },
+          "stops": {
+            "type": "array",
+            "description": "Solo en el detalle del paseo. Orden ascendente por ID.",
+            "items": {
+              "$ref": "#/components/schemas/WalkStopResponse"
+            }
           }
         }
       },
@@ -9175,6 +9390,83 @@
             "$ref": "#/components/schemas/CollarLocation"
           },
           "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WalkStopRequest": {
+        "type": "object",
+        "description": "Enviar ambas coordenadas o ninguna. Sin clave, cada envío aceptado crea otra parada.",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "Se recortan los extremos y se rechaza el texto en blanco."
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -90,
+            "maximum": 90,
+            "nullable": true
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -180,
+            "maximum": 180,
+            "nullable": true
+          },
+          "clientRequestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "nullable": true,
+            "description": "Clave opcional de reintento, única en el paseo y distinta de un texto en blanco."
+          }
+        }
+      },
+      "WalkStopResponse": {
+        "type": "object",
+        "description": "Parada registrada con la hora del servidor.",
+        "required": [
+          "id",
+          "note",
+          "latitude",
+          "longitude",
+          "recordedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "Se recortan los extremos y se rechaza el texto en blanco."
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -90,
+            "maximum": 90,
+            "nullable": true
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -180,
+            "maximum": 180,
+            "nullable": true
+          },
+          "recordedAt": {
             "type": "string",
             "format": "date-time"
           }

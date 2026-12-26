@@ -2,7 +2,9 @@
 
 La revisión `ae182f1` contiene 17 [entidades JPA](../../src/main/java/com/example/pettracker/entity/) con 157 columnas y 30 asociaciones hacia otras filas. El [script de inicialización](../../src/main/resources/schema.sql) declara 104 de esas columnas mediante `CREATE TABLE` o `ADD COLUMN`. Para las 53 restantes, el tipo y las restricciones se deducen del mapeo. Las siete tablas `transit_*` del mismo script pertenecen al servicio heredado y quedan fuera del diccionario.
 
-**Resultado de la comprobación local**
+La ampliación para paseos reservados añade `dog_walks.paused_at` y la tabla `dog_walk_stops` con siete columnas.
+
+**Resultado de la comprobación local en `ae182f1`**
 
 Se contrastaron las fichas con el catálogo de una base PostGIS inicialmente vacía tras el arranque con Hibernate en `update` y la comprobación con `validate`. Coincidieron los nombres de las 157 columnas, su nulabilidad JPA y los 30 destinos de claves foráneas. Se contaron 17 claves primarias, 8 restricciones únicas, 10 restricciones `CHECK` y 53 índices. Los 29 nombres de índice del script para FiruApp incluyen `uk_volunteer_user_search_group`, que en este catálogo respalda también una restricción única.
 
@@ -328,6 +330,7 @@ El índice `idx_walk_messages_request_created` cubre `(walk_request_id, created_
 | `pet_id` | bigint · SQL | FK | Mascota en `pet`. |
 | `agreed_price` | numeric(10,2) · SQL | — | Precio cotizado o, si falta, presupuesto del dueño. |
 | `started_at` | timestamptz(6) · SQL | — | Inicio efectivo. |
+| `paused_at` | timestamptz(6) · SQL | — | Inicio de la pausa vigente. Mientras hay pausa, la fila conserva `IN_PROGRESS` y la API devuelve `PAUSED`. |
 | `completed_at` | timestamptz(6) · SQL | — | Fin efectivo, también en cancelación de una sesión activa. |
 | `status` | varchar(255) · SQL | — | Estado de ejecución. |
 
@@ -350,3 +353,19 @@ El índice `idx_walk_messages_request_created` cubre `(walk_request_id, created_
 | `recorded_at` | timestamptz(6) · SQL | — | Instante de la muestra. |
 
 El índice `idx_dog_walk_positions_walk_recorded` cubre `(dog_walk_id, recorded_at DESC)`. Admite dos muestras de la misma sesión con idéntica fecha. La hora por sí sola resulta insuficiente como identificador de una posición.
+
+## dog_walk_stops
+
+[DogWalkStop](../../src/main/java/com/example/pettracker/entity/DogWalkStop.java) registra una parada del paseo reservado. El script elimina estas filas en cascada al borrar el paseo.
+
+| Columna | Tipo y fuente | Reglas | Significado |
+| --- | --- | --- | --- |
+| `id` | bigint · SQL | PK | Parada. |
+| `dog_walk_id` | bigint · SQL | NN, FK | Sesión en `dog_walks`. |
+| `client_request_id` | varchar(64) · SQL | — | Clave de reintento única por paseo cuando se facilita. |
+| `note` | varchar(1000) · SQL | NN | Nota del paseador. |
+| `latitude` | double precision · SQL | — | Latitud entre −90 y 90 grados. |
+| `longitude` | double precision · SQL | — | Longitud entre −180 y 180 grados. |
+| `recorded_at` | timestamptz(6) · SQL | NN | Instante de registro en el servidor. |
+
+Las coordenadas se guardan juntas o ambas quedan nulas. La restricción única sobre `(dog_walk_id, client_request_id)` admite múltiples paradas sin clave.
