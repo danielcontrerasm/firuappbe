@@ -1,13 +1,13 @@
 # FiruApp · Documentación de producto e ingeniería
 
-**FIR-API 1.0-rc.3 · 26 de diciembre de 2026 · Para revisión**
+**FIR-API 1.0-rc.4 · 26 de diciembre de 2026 · Para revisión**
 
-La [guía de integración](api.md) y [OpenAPI](openapi.json) documentan el backend [`47da9b7`](https://github.com/danielcontrerasm/firuappbe/tree/47da9b7). Esta edición añade la consulta de zonas activas del panel a las vistas de mascotas y grupos, las respuestas mínimas y los cambios de autenticación. Las demás publicaciones conservan su edición 1.0-rc.1 del 25 de diciembre. FIR-DB corresponde a [`ae182f1`](https://github.com/danielcontrerasm/firuappbe/tree/ae182f1). FIR-SRS y FIR-ARQ se basan en [`62bb198`](https://github.com/danielcontrerasm/firuappbe/tree/62bb198).
+La [guía de integración](api.md) y [OpenAPI](openapi.json) documentan el backend [`d042b30`](https://github.com/danielcontrerasm/firuappbe/tree/d042b30). Esta edición reúne las zonas activas del panel, las vistas de mascotas y grupos, las pausas y paradas de paseos y la autenticación de alertas en tiempo real. Las demás publicaciones conservan su edición 1.0-rc.1 del 25 de diciembre. FIR-DB corresponde a [`ae182f1`](https://github.com/danielcontrerasm/firuappbe/tree/ae182f1). FIR-SRS y FIR-ARQ se basan en [`62bb198`](https://github.com/danielcontrerasm/firuappbe/tree/62bb198).
 
 | Publicación | Para qué sirve | Fuentes editables |
 | --- | --- | --- |
 | [FIR-DB · Diseño de la base de datos](FiruApp-Base-de-datos.pdf) | Revisar 17 tablas, 157 columnas, 30 claves foráneas, índices, transacciones y recuperación. Incluye siete diagramas y diferencias entre el SQL y el catálogo local. | [Diseño](base-datos.md) y [diccionario](diccionario.md) |
-| [FIR-API · Especificación de la API](FiruApp-API.pdf) | Integrar las 89 operaciones HTTP, consultar 70 esquemas y seguir los flujos de autorización, alertas y paseos en 11 diagramas. Incluye 37 comprobaciones HTTP de esta edición. Conserva las muestras históricas de 142 respuestas de `ae182f1` y 23 de `18b742e`. | [Guía](api.md) y [OpenAPI 3.0.3](openapi.json) |
+| [FIR-API · Especificación de la API](FiruApp-API.pdf) | Integrar las 92 operaciones HTTP, consultar 72 esquemas y seguir los flujos de autorización, alertas y paseos en 11 diagramas. Incluye 24 respuestas de paseos en MockMvc y 37 comprobaciones HTTP de `47da9b7`. Conserva las muestras históricas de 142 respuestas de `ae182f1` y 23 de `18b742e`. | [Guía](api.md) y [OpenAPI 3.0.3](openapi.json) |
 | [FIR-SRS · Requisitos](FiruApp-Requisitos.pdf) | Acordar alcance, permisos, casos de uso y pruebas. Incluye el detalle de 134 requisitos funcionales de FiruApp y 57 no funcionales. | [Especificación](requisitos.md) y [catálogo de detalle](../catalogo-requisitos.md) |
 | [FIR-ARQ · Arquitectura de software](FiruApp-Arquitectura.pdf) | Revisar componentes, despliegue, datos, comportamiento, decisiones y optimización. Incluye los 21 diagramas y la matriz de las 87 operaciones HTTP de la línea base. | [Arquitectura](arquitectura.md), [modelos](diagramas.md), [rendimiento](rendimiento.md) y [matriz de API](../matriz-trazabilidad-api.md) |
 
@@ -52,7 +52,7 @@ Se usaron como referencias la [especificación UML 2.5.1 de OMG](https://www.omg
 | Calidad y operaciones | Ejecutar pruebas contra PostgreSQL/PostGIS, verificar dispositivos y proveedores, aprobar y medir los perfiles P1 y P2. |
 | Publicación | Registrar versión, revisión de código, fecha, responsables y decisiones de aprobación. Mantener la evidencia en el [registro de revisión](../../REVISION_FUNCIONALIDADES.md). |
 
-Los umbrales de rendimiento son metas de laboratorio. La [variante de listados](rendimiento.md#cambio-candidato-en-los-listados) de FIR-ARQ ya forma parte de la revisión descrita en FIR-DB y FIR-API. Las opciones `view=compact` añaden representaciones. `GET /api/pets/walk-distance/week` elevó el total de 87 a 88 operaciones. `GET /api/geofences/dashboard` lo eleva a 89. La [evidencia de integración](api.md#9-evidencia-y-mantenimiento) y el [ensayo de esquema](base-datos.md#84-resultado-del-ensayo-local) corresponden a un entorno aislado.
+Los umbrales de rendimiento son metas de laboratorio. La [variante de listados](rendimiento.md#cambio-candidato-en-los-listados) de FIR-ARQ ya forma parte de la revisión descrita en FIR-DB y FIR-API. Las opciones `view=compact` añaden representaciones. `GET /api/pets/walk-distance/week` elevó el total de 87 a 88 operaciones. `GET /api/geofences/dashboard` elevó el total a 89. La pausa, la reanudación y las paradas de paseos lo elevan a 92. La [evidencia de integración](api.md#9-evidencia-y-mantenimiento) y el [ensayo de esquema](base-datos.md#84-resultado-del-ensayo-local) corresponden a un entorno aislado.
 
 ## Regeneración de los documentos
 

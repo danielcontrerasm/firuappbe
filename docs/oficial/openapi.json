@@ -3,8 +3,8 @@
   "info": {
     "title": "FiruApp · FIR-API",
     "version": "1.0.0-rc.4",
-    "description": "Contrato del backend 47da9b7 + a45d0b9. Las 92 operaciones agrupan 103 métodos Java. Las URLs de invitación y verificación tienen efecto de escritura. Usar datos de ensayo y mantener las credenciales fuera del contrato. Las respuestas de seguridad o sin contenido pueden llegar sin JSON. Los nombres RF enlazan conceptualmente con docs/catalogo-requisitos.md.",
-    "x-revision": "47da9b7 + a45d0b9",
+    "description": "Contrato del backend d042b30. Las 92 operaciones agrupan 103 métodos Java. Las URLs de invitación y verificación tienen efecto de escritura. Usar datos de ensayo y mantener las credenciales fuera del contrato. Las respuestas de seguridad o sin contenido pueden llegar sin JSON. Los nombres RF enlazan conceptualmente con docs/catalogo-requisitos.md.",
+    "x-revision": "d042b30",
     "x-prueba-local": "Los recuentos por estado HTTP corresponden a los 142 intercambios históricos de ae182f1, salvo cuando la operación indica su propia revisión de prueba. Los ejemplos son ilustrativos.",
     "x-revision-prueba-local": "ae182f1"
   },

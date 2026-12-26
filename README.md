@@ -315,14 +315,14 @@ Core tables/entities:
 - `alert`: boundary and pet events.
 - `search_group`, `volunteer`, `volunteer_rejoin_requests`, and `search_group_messages` support lost-pet coordination.
 - `dog_walker_profiles`: walker marketplace profile and approval state.
-- `walk_requests` and `walk_messages` store booking and negotiation data. `dog_walks` holds both booked and direct walks. `dog_walk_positions` stores walker-reported positions.
+- `walk_requests` and `walk_messages` store booking and negotiation data. `dog_walks` holds both booked and direct walks. `dog_walk_positions` stores walker-reported positions. `dog_walk_stops` stores notes and optional coordinates separately from the route.
 - The bootstrap script still contains legacy `transit_*` tables. The separate TransitGPS application maintains its own schema.
 
 PostGIS is used for polygon geofences and spatial operations. This schema includes indexes for owner access, tracker lookup, time-ordered routes, alerts, marketplace requests/messages, and walk positions. Transit maintains its own database schema.
 
 ## API surface
 
-The [OpenAPI contract](docs/oficial/openapi.json) and [FIR-API guide](docs/oficial/FiruApp-API.pdf) cover all 89 HTTP operations in the [integrated backend](https://github.com/danielcontrerasm/firuappbe/tree/47da9b7), including dashboard geofences, pet list contexts, compact group views, minimal responses and authentication. The [earlier API matrix](docs/matriz-trazabilidad-api.md) covers the 87 operations in its original baseline. All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
+The [OpenAPI contract](docs/oficial/openapi.json) and [FIR-API guide](docs/oficial/FiruApp-API.pdf) cover all 92 HTTP operations in the [integrated backend](https://github.com/danielcontrerasm/firuappbe/tree/d042b30), including walk actions, dashboard geofences, pet list contexts, compact group views, minimal responses and authentication. The [earlier API matrix](docs/matriz-trazabilidad-api.md) covers the 87 operations in its original baseline. All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
 
 ### Public and authentication
 
@@ -544,6 +544,9 @@ After an ambiguous network failure, check history before retrying.
 | `GET` | `/api/dog-walks/{id}` | Read a walk |
 | `GET` | `/api/dog-walks/{id}/positions` | Read recorded walk positions |
 | `POST` | `/api/dog-walks/{id}/positions` | Submit a walker position during an active booking |
+| `POST` | `/api/dog-walks/{id}/pause` | Pause a booked walk and suspend position updates |
+| `POST` | `/api/dog-walks/{id}/resume` | Resume a paused walk |
+| `POST` | `/api/dog-walks/{id}/stops` | Record a stop with an optional retry key scoped to the walk |
 | `POST` | `/api/dog-walks/{id}/complete` | Complete a marketplace walk |
 
 ### Admin
@@ -565,7 +568,7 @@ Transit endpoints are documented and maintained in the sibling [Transit project]
 ### Real-time and device interfaces
 
 - STOMP/SockJS endpoint: `/ws`.
-- Owner alert topic: `/topic/alerts/{ownerId}`.
+- Send `Authorization: Bearer <token>` in STOMP `CONNECT`. Subscribe to `/topic/alerts/{ownerId}` using the authenticated account ID from `GET /api/me`.
 - GPS TCP listener: port `5000` by default.
 - HTTP/Tomcat server: port `8080` by default.
 

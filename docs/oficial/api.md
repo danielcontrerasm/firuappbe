@@ -2,9 +2,9 @@
 
 **FIR-API · 1.0-rc.4 · 26 de diciembre de 2026 · Para revisión**
 
-La revisión `47da9b7 + a45d0b9` ofrece **92 operaciones HTTP en 75 rutas**. Los 15 [controladores](../../src/main/java/com/example/pettracker/controller/) implementan 103 métodos Java. Cuatro operaciones eligen el método según el tipo de cuerpo y otras cuatro según los parámetros de consulta. Se excluyen los recursos estáticos, las peticiones técnicas `OPTIONS` y la negociación de SockJS. El servidor TCP de los collares tiene un protocolo independiente.
+La revisión `d042b30` ofrece **92 operaciones HTTP en 75 rutas**. Los 15 [controladores](../../src/main/java/com/example/pettracker/controller/) implementan 103 métodos Java. Cuatro operaciones eligen el método según el tipo de cuerpo y otras cuatro según los parámetros de consulta. Se excluyen los recursos estáticos, las peticiones técnicas `OPTIONS` y la negociación de SockJS. El servidor TCP de los collares tiene un protocolo independiente.
 
-El [contrato OpenAPI](openapi.json) sigue [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html). Incluye seguridad, parámetros, cuerpos y resultados por operación. El contrato incluye 72 esquemas. Los ejemplos ilustran el contrato actual. La sección 9 distingue los resultados por revisión, incluidos los 23 intercambios de `18b742e` y los 142 de `ae182f1`. [FIR-DB](base-datos.md) describe la persistencia de `ae182f1`.
+El [contrato OpenAPI](openapi.json) sigue [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html). Incluye seguridad, parámetros, cuerpos y resultados por operación. El PDF incorpora la referencia de operaciones y los 72 esquemas. Los ejemplos ilustran el contrato actual. La sección 9 distingue los resultados por revisión, incluidos los 23 intercambios de `18b742e` y los 142 de `ae182f1`. [FIR-DB](base-datos.md) describe la persistencia de `ae182f1`.
 
 ## 1. Primera integración
 

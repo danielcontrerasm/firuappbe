@@ -256,4 +256,4 @@ if __name__ == '__main__':
         publicar.publish('API','FIR-API','Especificación de la API',
             'Guía de integración, permisos, secuencias y referencia de operaciones y mensajes del backend.',
             with_sources([publicar.section('api.md'), operations(spec), schemas(spec)]),
-            edition='1.0-rc.3', date='26 de diciembre de 2026')
+            edition='1.0-rc.4', date='26 de diciembre de 2026')
