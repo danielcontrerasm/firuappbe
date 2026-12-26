@@ -1,13 +1,13 @@
 # FiruApp · Documentación de producto e ingeniería
 
-**Edición 1.0-rc.1 · 25 de diciembre de 2026 · Para revisión**
+**FIR-API 1.0-rc.2 · 26 de diciembre de 2026 · Para revisión**
 
-**FIR-DB y FIR-API** describen la revisión local `ae182f1` de `perf/pet-location-lists`. **FIR-SRS y FIR-ARQ** conservan la línea base [`62bb198`](https://github.com/danielcontrerasm/firuappbe/tree/62bb198). Para integrar un cliente o revisar la persistencia de la rama actual, usar los dos primeros volúmenes. El alcance incluye el panel estático, la API, los dispositivos GPS, la persistencia y las integraciones.
+La [guía de integración](api.md) y [OpenAPI](openapi.json) documentan el backend [`18b742e`](https://github.com/danielcontrerasm/firuappbe/tree/18b742e) con las vistas de mascotas y grupos, las respuestas mínimas y los cambios de autenticación. Las demás publicaciones conservan su edición 1.0-rc.1 del 25 de diciembre. FIR-DB corresponde a [`ae182f1`](https://github.com/danielcontrerasm/firuappbe/tree/ae182f1). FIR-SRS y FIR-ARQ se basan en [`62bb198`](https://github.com/danielcontrerasm/firuappbe/tree/62bb198).
 
 | Publicación | Para qué sirve | Fuentes editables |
 | --- | --- | --- |
 | [FIR-DB · Diseño de la base de datos](FiruApp-Base-de-datos.pdf) | Revisar 17 tablas, 157 columnas, 30 claves foráneas, índices, transacciones y recuperación. Incluye siete diagramas y diferencias entre el SQL y el catálogo local. | [Diseño](base-datos.md) y [diccionario](diccionario.md) |
-| [FIR-API · Especificación de la API](FiruApp-API.pdf) | Integrar las 88 operaciones HTTP, consultar 64 esquemas y seguir los flujos de autorización, alertas y paseos en 11 diagramas. Incluye resultados de 142 respuestas locales. | [Guía](api.md) y [OpenAPI 3.0.3](openapi.json) |
+| [FIR-API · Especificación de la API](FiruApp-API.pdf) | Integrar las 88 operaciones HTTP, consultar 69 esquemas y seguir los flujos de autorización, alertas y paseos en 11 diagramas. Conserva la muestra histórica de 142 respuestas de `ae182f1`. | [Guía](api.md) y [OpenAPI 3.0.3](openapi.json) |
 | [FIR-SRS · Requisitos](FiruApp-Requisitos.pdf) | Acordar alcance, permisos, casos de uso y pruebas. Incluye el detalle de 134 requisitos funcionales de FiruApp y 57 no funcionales. | [Especificación](requisitos.md) y [catálogo de detalle](../catalogo-requisitos.md) |
 | [FIR-ARQ · Arquitectura de software](FiruApp-Arquitectura.pdf) | Revisar componentes, despliegue, datos, comportamiento, decisiones y optimización. Incluye los 21 diagramas y la matriz de las 87 operaciones HTTP de la línea base. | [Arquitectura](arquitectura.md), [modelos](diagramas.md), [rendimiento](rendimiento.md) y [matriz de API](../matriz-trazabilidad-api.md) |
 
@@ -71,10 +71,11 @@ python3 -m venv "$entorno/venv"
 "$entorno/venv/bin/python" -m pip install Markdown==3.7 beautifulsoup4==4.13.4 \
   openapi-spec-validator==0.7.2 openapi-schema-validator==0.6.3
 "$entorno/venv/bin/python" verificar-contratos.py
+"$entorno/venv/bin/python" -m unittest test_contratos
 "$entorno/venv/bin/python" publicar-contratos.py
 ```
 
-[verificar-contratos.py](verificar-contratos.py) compara las rutas, los parámetros y las representaciones con Spring, valida el contrato y los ejemplos, comprueba los identificadores RF y contrasta los nombres de tablas y columnas con JPA. Usa las convenciones de las anotaciones actuales. Los recorridos HTTP, el catálogo físico y las mediciones de carga requieren ensayos separados.
+[verificar-contratos.py](verificar-contratos.py) compara las rutas, los parámetros y las representaciones con Spring, valida el contrato y los ejemplos, comprueba los identificadores RF y contrasta los nombres de tablas y columnas con JPA. Comprueba los campos y tipos de las vistas compactas, las combinaciones de `view` y `context`, la paginación opcional y las cabeceras de respuesta a `Prefer`. [Las pruebas de regresión](test_contratos.py) modifican copias en memoria para comprobar que se detecten discrepancias. Los recorridos HTTP, el catálogo físico y las mediciones de carga requieren ensayos separados.
 
 [publicar-contratos.py](publicar-contratos.py) admite `db` o `api` para exportar solo un volumen. Los anexos de operaciones y esquemas proceden de `openapi.json`. Las extensiones `x-controlador`, `x-metodos`, `x-permiso`, `x-requisitos` y `x-prueba-local` conservan la trazabilidad a código y ensayos. Actualizar los recuentos solo después de repetir las pruebas.
 

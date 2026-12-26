@@ -1,10 +1,10 @@
 # Guía de integración de FiruApp
 
-**FIR-API · 1.0-rc.1 · 25 de diciembre de 2026 · Para revisión**
+**FIR-API · 1.0-rc.2 · 26 de diciembre de 2026 · Para revisión**
 
-La revisión `ae182f1` contiene **88 operaciones HTTP en 71 rutas**. Los 14 [controladores](../../src/main/java/com/example/pettracker/controller/) implementan 94 métodos. Cuatro operaciones seleccionan el método por el tipo de cuerpo y otras dos por el parámetro `view`. Se excluyen los recursos estáticos, las peticiones técnicas `OPTIONS` y la negociación de SockJS. El servidor TCP de los collares tiene un protocolo independiente.
+La revisión `18b742e` ofrece **88 operaciones HTTP en 71 rutas**. Los 14 [controladores](../../src/main/java/com/example/pettracker/controller/) implementan 99 métodos Java. Cuatro operaciones eligen el método según el tipo de cuerpo y otras cuatro según los parámetros de consulta. Se excluyen los recursos estáticos, las peticiones técnicas `OPTIONS` y la negociación de SockJS. El servidor TCP de los collares tiene un protocolo independiente.
 
-El [contrato OpenAPI](openapi.json) de `docs/oficial/openapi.json` sigue [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html). Incluye seguridad, parámetros, mensajes, formatos y resultados por operación. Puede importarse directamente en herramientas compatibles. El PDF incorpora la referencia de operaciones y los 64 esquemas generados desde ese archivo. [FIR-DB](base-datos.md) describe las garantías y límites de persistencia.
+El [contrato OpenAPI](openapi.json) sigue [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html). Incluye seguridad, parámetros, cuerpos y resultados por operación. El PDF incorpora la referencia de operaciones y los 69 esquemas. Los ejemplos ilustran el contrato actual. Los 142 intercambios de la sección 9 corresponden a la revisión anterior `ae182f1`. [FIR-DB](base-datos.md) describe la persistencia de esa revisión.
 
 ## 1. Primera integración
 
@@ -35,13 +35,16 @@ Una lista vacía es válida. Si se muestra una tarjeta, conservar el `id` de la 
 
 ![Secuencia de registro, reenvío, verificación y acceso](figuras/07-cuenta.svg)
 
-El [controlador de cuentas](../../src/main/java/com/example/pettracker/controller/AuthController.java) crea un `USER` con el plan solicitado o `BASIC` si se omite. La ruta pública acepta el campo `plan`. El código revisado no acredita un pago ni una validación de compra en el registro. Conviene resolver esa decisión antes de usar el plan como evidencia de suscripción pagada.
+El [controlador de cuentas](../../src/main/java/com/example/pettracker/controller/AuthController.java) crea un `USER` sin verificar con el plan solicitado o `BASIC` si se omite. El plan recibido en el registro no acredita una compra.
 
-El enlace de verificación dura 24 horas. [EmailVerificationService](../../src/main/java/com/example/pettracker/service/EmailVerificationService.java) reemplaza el token anterior al reenviar. Un `201` con `emailSent=false` indica que ya hay cuenta. La acción que corresponde es reenviar. Un nuevo registro con el mismo correo puede devolver `400`. Un GET de verificación válido consume el enlace.
+- **Alta.** Para `POST /api/auth/register`, enviar un nombre de 1 a 255 caracteres tras quitar espacios exteriores y un correo válido de hasta 255. La contraseña debe contener algún carácter distinto de espacio y ocupar como máximo 72 bytes UTF-8. El teléfono es opcional y admite hasta 255 caracteres. El servidor normaliza el correo a minúsculas y elimina los espacios exteriores. Un duplicado devuelve 409, incluso si dos altas compiten por el mismo correo.
+- **Entrega.** El 201 confirma la creación. Si `emailSent=false`, solicitar otro enlace mediante `POST /api/auth/resend-verification` con `{"email":"persona@example.org"}`. Para cualquier dirección válida, el 200 contiene el mismo `message`, sin indicar existencia de cuenta ni resultado del envío.
+- **Confirmación.** [EmailVerificationService](../../src/main/java/com/example/pettracker/service/EmailVerificationService.java) publica un enlace de 24 horas tras un envío correcto. Un fallo de reenvío conserva el enlace anterior y su vencimiento. Evitar reenvíos simultáneos. `GET /api/auth/verify-email?token=…` consume el enlace una sola vez. Un token usado, inválido o vencido devuelve 400.
+- **Ingreso.** `POST /api/auth/login` devuelve 200 con `token` para una cuenta verificada, 401 para credenciales incorrectas y 403 para credenciales válidas con verificación pendiente. Enviar estas solicitudes públicas sin un token de otra sesión.
 
 ## 2. Sesión, permisos y planes
 
-Enviar `Authorization: Bearer <token>`. [JwtAuthFilter](../../src/main/java/com/example/pettracker/security/JwtAuthFilter.java) valida el JWT y carga las autoridades del usuario. [SecurityConfig](../../src/main/java/com/example/pettracker/security/SecurityConfig.java) establece sesiones HTTP sin estado. La caducidad configurable es `JWT_EXPIRATION_MS`, con 86 400 000 ms de forma predeterminada. No se expone una operación para renovar tokens. Al cerrar sesión, borrar la credencial y los datos de la cuenta en el cliente.
+Enviar `Authorization: Bearer <token>`. [JwtAuthFilter](../../src/main/java/com/example/pettracker/security/JwtAuthFilter.java) valida el JWT y carga las autoridades del usuario. [SecurityConfig](../../src/main/java/com/example/pettracker/security/SecurityConfig.java) establece sesiones HTTP sin estado. La caducidad configurable es `JWT_EXPIRATION_MS`, con 86 400 000 ms de forma predeterminada. No se expone una operación para renovar tokens. Al cerrar sesión o cambiar de cuenta, retirar la credencial anterior, borrar los datos y borradores privados y descartar las respuestas tardías. Un fallo al cargar una lista del panel no invalida por sí solo la sesión.
 
 ![Actividad de autorización de peticiones HTTP](figuras/21-acceso-api.svg)
 
@@ -103,19 +106,31 @@ Una página con 50 mascotas puede cargar tarjetas y resumen semanal con dos soli
 
 | Solicitud GET | Selección y orden | Resultado |
 | --- | --- | --- |
-| `/api/pets` | Une accesos, agrupa por mascota y combina permisos vigentes. Primero permanentes, luego temporales y dentro de cada grupo ID ascendente. ADMIN usa ID ascendente. | Lista `PetDto` o `PetCard` con `view=compact`. Puede haber mascotas sin posición. |
-| `/api/pets/locations` | Propias y compartidas permanentemente con posición. Última por `timestamp DESC, id DESC`. Orden final por ID de mascota. | Lista `LocationDTO` o `MapPoint` con `view=compact`. Carece de paginación. |
+| `/api/pets` | Une accesos, agrupa por mascota y combina permisos vigentes. Primero permanentes, luego temporales y dentro de cada grupo ID ascendente. ADMIN usa ID ascendente. | Lista `PetDto` o una de las tres vistas compactas. Puede haber mascotas sin posición. |
+| `/api/pets/locations` | Propias y compartidas permanentemente con posición. Última por `timestamp DESC, id DESC`. Orden final por ID de mascota. | Lista `LocationDTO` o una de las dos vistas compactas. Carece de paginación. |
 | `/api/pets/walk-distance/week` | Aplica la misma página de mascotas y luego conserva las que tienen historial. | Mapa por ID textual con siete elementos por clave. Solo semana actual. |
 | `/api/pets/{id}/walk-distance/week` | Permiso de historial. `weekStart` opcional, por ejemplo `2026-12-21`. | Siete días desde la fecha indicada, aunque el primer día solicitado no sea lunes. |
 
-Omitir `view` para obtener el formato completo. `view=full` produjo 400. Las dos vistas pueden devolver `[]` y comparten campos. Por eso el contrato usa `anyOf` y el cliente selecciona el tipo a partir de la solicitud. En el siguiente ejemplo una mascota sin barrio puede tener o carecer de punto.
+Omitir `view` para obtener el formato completo. En mascotas, `view=full` devuelve 400. Para los formatos siguientes enviar `view=compact` y añadir `context` solo cuando se indique. El contrato usa `anyOf` porque una lista vacía es válida para todas las vistas. Elegir el tipo según la solicitud.
+
+| Ruta y contexto | Esquema y uso |
+| --- | --- |
+| `/api/pets` sin contexto | `PetCard` para tarjetas y selectores. Incluye `statusLabel` y barrio cuando se permite. |
+| `/api/pets` con `context=dashboard` | `DashboardPet` para la página autorizada. Incluye edad, peso, nombre del dueño, `imageUrl` y `canManage`. La ciudad y el barrio requieren permiso de ubicación. |
+| `/api/pets` con `context=directory` | `DirectoryPet` para las mascotas gestionables de esa página. Incluye `createdAt`, omite la ubicación y evita consultarla. El filtro se aplica después de paginar. Una página corta o vacía puede preceder a otra con resultados. |
+| `/api/pets/locations` sin contexto | `MapPoint` con identificadores, nombre, coordenadas, hora y batería. Evita la geocodificación inversa. |
+| `/api/pets/locations` con `context=dashboard` | `DashboardPoint` añade dirección, ciudad y barrio cuando están disponibles. |
+
+En ambas vistas de perfil, `canManage` corresponde al dueño o a ADMIN e `imageUrl` puede ser nulo. Se omiten el correo del dueño y los identificadores del collar. El siguiente ejemplo ilustra `GET /api/pets?view=compact`.
 
 ```json
 [{"id":44,"name":"Luna","type":"DOG","race":null,
   "status":"ACTIVE","statusLabel":"Live","neighborhood":null}]
 ```
 
-[PetListService](../../src/main/java/com/example/pettracker/service/PetListService.java) puede resolver un barrio para las tarjetas. El presupuesto de un segundo determina cuándo consultar solo la caché. No limita la duración total de la respuesta. El mapa compacto evita esa resolución. El [repositorio de listados](../../src/main/java/com/example/pettracker/repository/PetListRepository.java) calcula los permisos en cada petición. Al cruzar lecturas, usar la página vigente como referencia, descartar respuestas tardías y eliminar datos cuyo acceso haya cambiado. Una clave de distancia ausente significa que el agregado no llegó para esa mascota. Un cero es un valor calculado.
+[PetListService](../../src/main/java/com/example/pettracker/service/PetListService.java) puede resolver un barrio para las tarjetas. Los datos almacenados tienen prioridad. La caché local conserva hasta 2000 búsquedas correctas por coordenadas exactas durante 15 minutos. Tras un segundo solo se admiten aciertos de caché para nuevas búsquedas. Una consulta en curso puede prolongar la respuesta.
+
+El [repositorio de listados](../../src/main/java/com/example/pettracker/repository/PetListRepository.java) calcula los permisos en cada petición. Al cruzar lecturas, usar la página vigente como referencia, descartar respuestas tardías y eliminar datos cuyo acceso haya cambiado. Una clave de distancia ausente significa que el agregado no llegó para esa mascota. Un cero es un valor calculado.
 
 ### Relojes y límites de lectura
 
@@ -142,7 +157,7 @@ curl -fsS -H "Authorization: Bearer $TOKEN" \
   -F 'image=@luna.png;type=image/png' "$BASE/api/pets"
 ```
 
-Para editar, enviar PUT al recurso correspondiente. [PetMapper](../../src/main/java/com/example/pettracker/mapper/PetMapper.java) asigna campos aunque falten en la entrada. Partir de la ficha más reciente y conservar expresamente los editables. Las imágenes se descargan con autorización, `Content-Disposition: inline` y `Cache-Control: no-cache`. Revalidarlas y limpiar los objetos locales cuando cambie la cuenta.
+Para editar, enviar PUT al recurso correspondiente. [PetMapper](../../src/main/java/com/example/pettracker/mapper/PetMapper.java) asigna campos aunque falten en la entrada. Consultar primero `GET /api/pets/{id}` y conservar expresamente los campos editables, incluidos `imei` y `terminalId`. La edición parcial de grupos se explica en la sección 5. Las imágenes se descargan con autorización, `Content-Disposition: inline` y `Cache-Control: no-cache`. Revalidarlas y limpiar los objetos locales cuando cambie la cuenta.
 
 ## 4. Zonas, alertas y avisos en tiempo real
 
@@ -162,28 +177,58 @@ Cuando el punto se encuentra dentro de al menos una zona habilitada se evita la 
 
 ## 5. Grupos de búsqueda y chat
 
-En este documento, **gestor** designa al creador del grupo, al dueño de la mascota o a un ADMIN. Esta abreviatura explica [VolunteerService](../../src/main/java/com/example/pettracker/service/VolunteerService.java). El servidor comprueba otras condiciones cuando se trata de cerrar, decidir reingresos, buscar personas o ver miembros.
+### Crear, editar y cerrar
 
-| Acción | Cuenta autorizada y regla de acceso |
+El dueño de la mascota y ADMIN pueden crear grupos con `POST /api/search-groups`. Enviar `petId` y `groupName` no vacío de hasta 255 caracteres. El grupo nace `ACTIVE`, con visibilidad `PRIVATE` por defecto y el creador como miembro activo. Solo se aplica `volunteerUserIds` en altas de ADMIN. Se ignoran duplicados, valores nulos y el ID del creador. Un ID inexistente en esa lista impide el alta con 400.
+
+```bash
+curl -isS -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -H 'Prefer: return=minimal' \
+  --data '{"petId":44,"groupName":"Buscar a Luna","visibility":"PUBLIC"}' \
+  "$BASE/api/search-groups"
+```
+
+El ejemplo usa una mascota de ensayo. Sustituir 44 por un ID autorizado. Con `Prefer: return=minimal`, la creación devuelve 201 y `Location` con la ruta del grupo. El PUT de edición y el POST de cierre devuelven 204. Las tres respuestas carecen de cuerpo e incluyen `Preference-Applied: return=minimal`. La preferencia se aplica también a altas y ediciones multipart. Al omitirla se obtiene `SearchGroupDto` con 201 al crear o 200 al editar o cerrar.
+
+[VolunteerService](../../src/main/java/com/example/pettracker/service/VolunteerService.java) permite gestionar el grupo al creador, al dueño de la mascota y a ADMIN. En `PUT /api/search-groups/{searchGroupId}` enviar solo los cambios. Omitir un campo o enviar `null` conserva su valor. Usar `""` para borrar la descripción o el enlace de WhatsApp. El enlace externo no concede membresía. Solo el creador puede cambiar `status`, cerrar con `POST /api/search-groups/{searchGroupId}/close` o reabrir con `{"status":"ACTIVE"}` mediante PUT.
+
+### Elegir una vista y comprobar permisos
+
+Las rutas abreviadas que siguen parten de `/api/search-groups`. Las vistas compactas de grupos y voluntarios usan `view=compact` sin `context`. Omitir `view` conserva la representación completa. Las respuestas dependen de la cuenta y su membresía. Evitar compartir la caché entre sesiones.
+
+| Solicitud GET | Selección y resultado |
 | --- | --- |
-| Descubrir y consultar | Un grupo PUBLIC abierto se puede consultar con sesión. Para uno privado o cerrado se comprueba la gestión o la membresía activa sin revocación. |
-| Modificar información y miembros | El gestor puede editar los datos generales, incorporar miembros y retirar a quienes no sean el creador. El cambio de estado corresponde al creador. |
-| Revisar candidatos y voluntarios | El buscador por texto se reserva a ADMIN. El listado de miembros comprueba dueño de mascota o ADMIN. |
-| Volver después de una salida | La salida voluntaria desactiva la fila. En un grupo privado puede requerirse una incorporación por el gestor. Una expulsión conduce al proceso de reingreso, incluso en un grupo privado. |
-| Autorizar reingreso | Solo el creador lista y decide las solicitudes. Si el grupo está cerrado se impide aprobar. |
-| Consultar y publicar mensajes | Gestionar el grupo o pertenecer activamente a él habilita la lectura. Un grupo cerrado conserva el historial y rechaza nuevos mensajes. |
+| `/api/search-groups?view=compact` | Grupos públicos activos y grupos con membresía activa propia, incluidos los cerrados. ADMIN ve todos. `SearchGroupCard` contiene datos de edición, nombre de mascota, `membersCount` y permisos del solicitante. Omite contactos, enlaces y lista de miembros. |
+| `/my` y `/pet/{petId}` | La primera devuelve los grupos donde el usuario participa activamente. La segunda los filtra por mascota. El dueño y ADMIN pueden consultar todos los de esa mascota. |
+| `/{searchGroupId}` y `/{searchGroupId}/image` | Cualquier cuenta autenticada puede ver un grupo público activo. Para uno privado o cerrado se exige gestión o membresía activa sin revocar. Si se deniega, se devuelve 404. Poder consultar el detalle no garantiza aparecer en el listado general. |
+| `/{searchGroupId}/volunteers?view=compact` | Solo dueño de la mascota o ADMIN. Devuelve `VolunteerCard` con `userId`, `userName` y `canRemove`. Un grupo oculto devuelve 404. Si es visible y falta el permiso de listado, devuelve 403. |
+| `/{searchGroupId}/member-candidates?q=…` | Solo ADMIN con el grupo activo. Busca por nombre o correo con 2 a 100 caracteres tras recortar espacios. |
 
-### Cómo interpretar una incorporación
+### Incorporar, salir y volver
 
 ![Secuencia de reingreso, repetición de solicitudes y decisión del creador](figuras/09-reingreso.svg)
 
-`POST /api/search-groups/{searchGroupId}/join` puede devolver tres éxitos distintos. Con `200`, `alreadyMember` identifica la membresía ya activa. Con `201` hubo ingreso o reactivación. Con `202` presentar el ID de la solicitud y esperar una decisión. `requestAlreadyPending` permite conservar el mismo seguimiento. El 202 deja el chat sin habilitar para el expulsado que carece de privilegios de gestión.
+El servidor procesa los cambios de membresía de un mismo grupo de uno en uno. La combinación de usuario y grupo identifica una sola membresía. En un grupo activo, `POST /{searchGroupId}/join` se envía sin cuerpo. Una persona ajena a un grupo privado recibe 404. Un grupo cerrado rechaza el ingreso con 409 cuando el solicitante tiene acceso.
 
-### Leer una conversación larga
+| Resultado de `join` | Acción del cliente |
+| --- | --- |
+| 201 | Ingreso o reactivación. `reactivated` distingue la segunda. |
+| 200 | `alreadyMember=true`. Conservar la membresía activa existente. |
+| 202 | `pendingApproval=true`. Mostrar `rejoinRequestId`. Al repetir mientras siga pendiente se reutiliza el ID y `requestAlreadyPending=true`. Los campos `volunteer.petId` y `volunteer.petName` son nulos. La solicitud no concede acceso al chat. |
+
+- **Alta por un gestor.** `POST /{searchGroupId}/volunteers/{userId}` devuelve 201 también si la persona ya pertenece al grupo. Repetir el alta activa conserva la fila y evita otro aviso. Si el grupo está cerrado o la persona fue expulsada, devuelve 409.
+- **Salida voluntaria.** `POST /{searchGroupId}/leave` desactiva la membresía con 204, incluso tras el cierre. Repetir la salida devuelve 409. Para volver, un voluntario puede unirse a un grupo público activo. En uno privado necesita que lo reincorpore un gestor.
+- **Retiro.** `DELETE /{searchGroupId}/volunteers/{userId}` revoca la membresía y devuelve 204, también si ya estaba revocada. Si la persona salió voluntariamente, devuelve 409. El creador no puede salir ni ser retirado. Ambos intentos devuelven 409.
+- **Reingreso.** `GET /my/rejoin-options` lista solo las membresías propias revocadas e inactivas en grupos activos. Entrega `groupId`, `groupName` y `pendingRequestId`. Si el último es nulo, usar `join`, incluso para un grupo privado.
+- **Decisión.** Solo el creador consulta `GET /{searchGroupId}/rejoin-requests`. Para decidir, añadir `/{requestId}/approve` o `/{requestId}/reject` a esa ruta y enviar POST. Las solicitudes se ordenan por fecha de creación e ID ascendentes. Al omitir tanto `page` como `size` se reciben todas las pendientes. Repetir una decisión devuelve 409. Un grupo cerrado permite rechazar y bloquea la aprobación.
+
+### Leer y publicar mensajes
 
 ![Secuencia de consulta de la última página y de publicación en el chat](figuras/12-chat.svg)
 
-[SearchGroupChatService](../../src/main/java/com/example/pettracker/service/SearchGroupChatService.java) calcula la última página a partir del total y el tamaño efectivo dentro de una transacción de lectura repetible. Con 101 mensajes y tamaño 50 devuelve página 2 con un mensaje. Consultar después 1 y 0 para retroceder. Al combinar lecturas, deduplicar por ID y mantener el orden de creación e ID. El envío con texto vacío, o que sobrepase 2000 unidades UTF-16 después del recorte, devuelve 400. El chat de reservas tiene su propio contrato.
+El chat requiere gestión o membresía activa sin revocar. La visibilidad pública por sí sola es insuficiente. [SearchGroupChatService](../../src/main/java/com/example/pettracker/service/SearchGroupChatService.java) calcula la página de `GET /{searchGroupId}/messages/latest?size=50` y lee sus mensajes en una misma transacción de lectura repetible. Con 101 mensajes devuelve la página 2 con un mensaje. Con cero devuelve `{"page":0,"messages":[]}`. Usar `/{searchGroupId}/messages?page=1&size=50` y luego la página 0 para retroceder. Combinar por ID conservando el orden ascendente de fecha e ID.
+
+Enviar `{"body":"Revisé la entrada norte"}` a `POST /{searchGroupId}/messages`. El servidor comprueba los permisos y el estado tras bloquear el grupo. Devuelve 404 sin acceso, 409 si está cerrado y 400 para un texto vacío, con carácter nulo o de más de 2000 unidades UTF-16 tras el recorte. El cierre conserva el historial. Cada POST aceptado crea un mensaje distinto con 201, incluso si el texto coincide. Si se pierde la respuesta, comprobar primero el historial. Si solo falla la recarga tras un 201, conservar el mensaje recibido.
 
 ## 6. Paseo directo y ruta del collar
 
@@ -199,7 +244,7 @@ Una ruta en curso con `canViewRoute=false` puede contener los metadatos y `point
 
 ## 7. Reservas y paseadores
 
-El directorio devuelve perfiles aprobados y activos. Usar el `id` de la ficha de paseador como `walkerProfileId`. La cuenta se identifica con `userId`. La postulación pública crea un perfil pendiente de aprobación. El alta administrativa admite elegir la aprobación y el estado activo. [WalkerMarketplaceService](../../src/main/java/com/example/pettracker/service/WalkerMarketplaceService.java) implementa el ciclo de la reserva.
+El directorio devuelve perfiles aprobados y activos. Usar el `id` de la ficha de paseador como `walkerProfileId`. La cuenta se identifica con `userId`. La postulación pública exige un correo válido y crea un perfil pendiente de aprobación. El alta administrativa admite elegir la aprobación y el estado activo. [WalkerMarketplaceService](../../src/main/java/com/example/pettracker/service/WalkerMarketplaceService.java) implementa el ciclo de la reserva.
 
 ![Máquina de estados de una solicitud de paseo](figuras/16-estados-reserva.svg)
 
@@ -228,13 +273,13 @@ Las listas empiezan en `page=0`. Una página negativa se normaliza a cero. El ta
 | Familia | Tamaño predeterminado | Máximo efectivo | Si se pide cero o menos |
 | --- | --- | --- | --- |
 | Mascotas y resumen semanal colectivo | 50 | 100 | 1 |
-| Grupos, opciones de retorno y voluntarios | 50 | 100 | 1 |
+| Grupos, opciones de retorno, solicitudes paginadas y voluntarios | 50 | 100 | 1 |
 | Candidatos a voluntario | 20 | 20 | 1 |
 | Mensajes del grupo y última página | 50 | 200 | 50 |
 | Perfiles, reservas, chat de reserva y paseos contratados | 50 | 200 | 1 |
 | Posiciones del paseador | 500 | 2000 | 1 |
 
-Para las distancias colectivas, usar como guía la página de **mascotas**. Una respuesta `{}` del resumen no indica necesariamente el final. Los permisos de historial se aplican a los identificadores de esa página. La vista del mapa y varios inventarios administrativos carecen de paginación. Medir tamaño de respuesta, tiempo y memoria antes de incrementar la frecuencia de actualización.
+En grupos y chat, un desplazamiento `page × size` efectivo superior a 2 147 483 647 devuelve 400. Para las distancias colectivas y el directorio, usar como guía la página de **mascotas**. Una respuesta `{}` del resumen no indica necesariamente el final. Los permisos de historial se aplican a los identificadores de esa página. La vista del mapa y varios inventarios administrativos carecen de paginación. Medir tamaño de respuesta, tiempo y memoria antes de incrementar la frecuencia de actualización.
 
 ### Respuestas y tratamiento del error
 
@@ -244,10 +289,11 @@ Para las distancias colectivas, usar como guía la página de **mascotas**. Una 
 | --- | --- |
 | 200, 201 | Leer la representación si existe. Un perfil de paseador ausente en `/api/walkers/me` produjo 200 sin cuerpo. Un alta puede informar que el envío de correo falló. |
 | 202, 204 | En reingreso, 202 conserva una solicitud pendiente. Los borrados correctos devuelven 204 sin cuerpo. |
-| 400 | Revisar parámetros, permisos de negocio y cuerpo. También aparece por credenciales incorrectas, correo pendiente y excepciones de ejecución tratadas de forma general. |
-| 403 | Se observó sin JWT, con rol insuficiente y después de terminar un paseo. Distinguir una sesión vencida de un recurso, una cuota o una ventana no permitidos. |
+| 400 | Revisar parámetros, cuerpo y validez del enlace de verificación. También cubre excepciones de ejecución tratadas de forma general. |
+| 401 | Credenciales incorrectas en el inicio de sesión. |
+| 403 | En el ingreso indica correo pendiente de verificación. En rutas protegidas puede faltar el JWT, el rol o un permiso vigente. Distinguir una sesión vencida de un recurso, una cuota o una ventana no permitidos. |
 | 404 | Recurso ausente, imagen inexistente o grupo oculto. Un token de invitación consumido deja de localizarse. |
-| 409 | Conflicto de estado o integridad. Recargar antes de actuar. Ejemplos probados incluyen publicar tras cerrar el grupo y borrar una mascota con paseos asociados. |
+| 409 | Conflicto de estado o integridad. Comprobar si ya existe la cuenta, si se cerró el grupo o si se resolvió el reingreso. |
 | 410 | Invitación conocida, inactiva o vencida. Solicitar una nueva al dueño si procede. |
 | 413, 415 | Comprobar límites de carga, tipo del cuerpo, tipo de la parte JSON y separador del formulario. |
 | 500 | [PetListController](../../src/main/java/com/example/pettracker/controller/PetListController.java) traduce fallos de acceso a datos en `Unable to load pet data`. Conservar el error como tal y evitar mostrar una lista vacía por defecto. |
@@ -266,11 +312,22 @@ El contrato enumera respuestas relevantes de la aplicación. Proxies y transport
 
 ## 9. Evidencia y mantenimiento
 
-La muestra de la revisión del 25 de diciembre de 2026 se ejecutó con Java 21, la aplicación en localhost, PostgreSQL 16.16 y PostGIS 3.7.0 desechables. La primera preparación usó Hibernate `update` y los ensayos posteriores `validate`. Se desactivaron la demostración de paseadores y la geocodificación externa. Se probaron el fallo de envío y un receptor SMTP local sin reenvío. Se prepararon cuentas sintéticas, incluido el rol administrativo en la base de prueba. Se consumieron enlaces locales de verificación e invitación.
+**Contrato de `18b742e`.** El inventario de anotaciones Java identifica 99 métodos para 88 operaciones en 71 rutas. Las variantes de cuerpo, vista y contexto comparten operación. Los ejemplos del contrato describen los formatos de esta edición. Su validación estática comprueba la forma de los datos.
+
+**Verificación del 26 de diciembre de 2026.** Pasaron 270 pruebas Java, 30 de JavaScript y 7 del verificador. En localhost se contrastaron otras 23 respuestas HTTP con OpenAPI sobre el JAR y una base PostGIS aislada. Se usó una cuenta sintética con verificación activada en la base de ensayo y sin entrega de correo externo.
+
+| Recorrido | Comprobaciones en esta edición |
+| --- | --- |
+| Autenticación | Registro, correo duplicado, credenciales incorrectas, verificación pendiente, reenvío y acceso. |
+| Mascotas | Creación, alta de ubicación, tres vistas compactas de mascotas y dos de posiciones. |
+| Grupos | Creación con 201, edición y cierre con 204. Las tres respuestas mínimas carecían de cuerpo. Se validaron las cabeceras, las vistas compactas de grupos y miembros y la consulta de reingreso con y sin paginación. |
+| Chat | Publicación, lectura de la última página y rechazo de un mensaje después del cierre con 409. |
+
+**Muestra histórica de `ae182f1`.** Los 142 intercambios y las pruebas de la tabla corresponden al 25 de diciembre de 2026. No acreditan las nuevas variantes de respuesta ni los cambios de autenticación. La revisión se ejecutó con Java 21, la aplicación en localhost, PostgreSQL 16.16 y PostGIS 3.7.0 desechables. La primera preparación usó Hibernate `update` y los ensayos posteriores `validate`. Se desactivaron la demostración de paseadores y la geocodificación externa. Se probaron el fallo de envío y un receptor SMTP local sin reenvío. Se prepararon cuentas sintéticas, incluido el rol administrativo en la base de prueba. Se consumieron enlaces locales de verificación e invitación.
 
 | Comprobación | Evidencia obtenida |
 | --- | --- |
-| Inventario Java y [contrato](openapi.json) | 14 controladores, 94 métodos, 71 rutas y 88 operaciones. Se comprobaron parámetros, formatos, ejemplos y trazabilidad hacia 101 identificadores del [catálogo](../catalogo-requisitos.md). |
+| Inventario Java y contrato de `ae182f1` | 14 controladores, 94 métodos, 71 rutas y 88 operaciones. Se comprobaron parámetros, formatos, ejemplos y trazabilidad hacia 101 identificadores del [catálogo](../catalogo-requisitos.md). |
 | Recorridos HTTP | 142 respuestas registradas. Cada operación produjo al menos un 2xx. Se probaron las dos vistas, JSON y multipart en mascotas y grupos, y la incorporación con 200, 201 y 202. |
 | Cuerpos | 127 respuestas JSON contrastadas con sus esquemas, con el token de sesión sustituido por un marcador. Se comprobaron además dos PNG, un CSV y un PDF por tipo y presencia de contenido, y 11 respuestas sin cuerpo. |
 | Estados de la muestra | 93 de 200, 24 de 201, 2 de 202, 10 de 204, 3 de 400, 3 de 403, 5 de 404 y 2 de 409. El campo `x-prueba-local` registra los recuentos de cada operación. |
@@ -278,9 +335,9 @@ La muestra de la revisión del 25 de diciembre de 2026 se ejecutó con Java 21, 
 
 ### Repetir y ampliar la revisión
 
-1. Ejecutar [verificar-contratos.py](verificar-contratos.py) con las dependencias indicadas en el [índice](README.md). El control estático interpreta las anotaciones actuales y valida OpenAPI y los ejemplos. Al modificar la forma de declarar controladores o entidades, revisar también el extractor.
+1. Ejecutar [verificar-contratos.py](verificar-contratos.py) y las [pruebas de regresión](test_contratos.py) con las dependencias indicadas en el [índice](README.md). El control estático interpreta las anotaciones actuales y valida OpenAPI y los ejemplos. Al modificar la forma de declarar controladores o entidades, revisar también el extractor.
 2. En una base de ensayo compatible, ejecutar `./gradlew test --rerun-tasks` con Java 21 y `node --test src/test/js/*.test.cjs`. Dirigir base, correo y demás integraciones al entorno aislado. Las [pruebas de los controladores](../../src/test/java/com/example/pettracker/controller/) aportan datos y condiciones de referencia.
-3. Importar el contrato, preparar cuentas de dueño, miembro, paseador y ADMIN, y usar los ID devueltos. Recorrer la aceptación de invitaciones, pérdida y recuperación de acceso, avisos, grupos y reservas. Comprobar los estados después de cada escritura y comparar por separado las vistas compactas y completas.
+3. Importar el contrato, preparar cuentas de dueño, miembro, paseador y ADMIN, y usar los ID devueltos. Recorrer la aceptación de invitaciones, pérdida y recuperación de acceso, avisos, grupos y reservas. Comprobar los estados después de cada escritura, los reintentos concurrentes, las respuestas con y sin `Prefer`, y cada combinación documentada de vista y contexto.
 4. Registrar revisión y recuentos nuevos antes de reemplazar `x-prueba-local`. Conservar `operationId` si la operación sigue siendo compatible. Revisar los cambios de campos, permisos, orden y códigos con los consumidores y regenerar el PDF desde la misma fuente.
 
-Quedan pendientes la autorización de suscripciones por destinatario, la exposición de coordenadas por la ruta de barrio para cuentas sin permiso de ubicación, los datos de contacto en el directorio público y la política de planes en registro. La muestra local cubre los éxitos de cada operación y una selección de fallos. La entrega externa, el tráfico real, la coordinación entre réplicas y la compatibilidad de todos los clientes requieren pruebas específicas.
+Quedan pendientes la autorización de suscripciones por destinatario, la exposición de coordenadas por la ruta de barrio para cuentas sin permiso de ubicación, los datos de contacto en el directorio público y la política de planes en registro. La muestra histórica cubre los éxitos de cada operación y una selección de fallos. La entrega externa, el tráfico real, la coordinación entre réplicas y la compatibilidad de todos los clientes requieren pruebas específicas.

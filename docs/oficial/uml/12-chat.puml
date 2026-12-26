@@ -10,20 +10,24 @@ group Transacción REPEATABLE_READ
   S -> DB : Comprobar grupo y permiso de lectura
   S -> DB : Contar mensajes
   DB --> S : n
-  S -> S : Calcular página desde cero
-  opt n mayor que cero
-    S -> DB : Leer por created_at e id ascendentes
+  alt n mayor que cero
+    S -> S : Calcular página y filas de la última página
+    S -> DB : created_at DESC, id DESC\nLIMIT al número de filas calculado
+    S -> S : Invertir filas para devolver orden cronológico
+  else Sin mensajes
+    S -> S : Página 0 y lista vacía
   end
 end
 API --> U : 200 con page y messages
 U -> API : POST /messages
 API -> S : Añadir mensaje
-S -> DB : Bloquear grupo y verificar permiso
+S -> DB : Bloquear grupo con FOR UPDATE
+S -> DB : Consultar de nuevo permiso y estado
 alt Sin acceso al chat
   API --> U : 404
 else Grupo cerrado
   API --> U : 409
-else Texto vacío o supera 2.000 unidades UTF-16
+else Texto ausente, vacío, con NUL o de más de 2.000 unidades UTF-16 tras recortar
   API --> U : 400
 else Texto válido
   S -> DB : Guardar cuerpo recortado, autor e instante

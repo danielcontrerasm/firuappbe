@@ -7,7 +7,7 @@ from bs4 import BeautifulSoup
 
 import publicar
 
-REV = 'ae182f1'
+DB_REV = 'ae182f1'
 CSS = """
 nav a {font-size:9.6pt;padding:.85mm 0}
 nav h2 {margin:3mm 0 1mm}
@@ -76,7 +76,7 @@ def typename(s):
             return ' o '.join(typename(x) for x in s[operator])
     if s['type'] == 'array':
         return typename(s['items']) + '[]'
-    if 'additionalProperties' in s:
+    if isinstance(s.get('additionalProperties'), dict):
         return 'mapa de ' + typename(s['additionalProperties'])
     return s.get('format') or {'string': 'texto', 'number': 'número', 'integer': 'entero',
                                 'boolean': 'booleano', 'object': 'objeto'}[s['type']]
@@ -85,7 +85,7 @@ def typename(s):
 def operation(path, method, op):
     verb = method.upper()
     url = escape(path)
-    q = []
+    q, headers = [], []
     for param in op.get('parameters', []):
         if param['in'] == 'query':
             default = param['schema'].get('default')
@@ -93,6 +93,8 @@ def operation(path, method, op):
             if default is not None:
                 label += '=' + printable(default)
             q.append(label)
+        elif param['in'] == 'header':
+            headers.append(escape(param['name']) + ('*' if param['required'] else ''))
     params = ' · '.join(q)
     payloads = op.get('requestBody', {}).get('content', {})
     body = typename(payloads['application/json']['schema']) if payloads else 'sin cuerpo'
@@ -100,21 +102,29 @@ def operation(path, method, op):
         part = payloads['multipart/form-data']['schema']['required'][0]
         body += f' en JSON o multipart con <code>{part}</code> e <code>image</code> opcional'
     inputs = (f'<b>Consulta</b> &nbsp; <code>{params}</code> &nbsp; · &nbsp; ' if q else '')
+    if headers:
+        inputs += f'<b>Cabecera</b> &nbsp; <code>{", ".join(headers)}</code> &nbsp; · &nbsp; '
     ok = {k:v for k,v in op['responses'].items() if k.startswith('2')}
-    content = next(iter(ok.values())).get('content', {})
-    output = (typename(content['application/json']['schema']) if 'application/json' in content
-              else ', '.join(content) if content else 'sin cuerpo')
+    outputs = {}
+    for status, response in ok.items():
+        content = response.get('content', {})
+        output = (typename(content['application/json']['schema']) if 'application/json' in content
+                  else ', '.join(content) if content else 'sin cuerpo')
+        if 'Preference-Applied' in response.get('headers', {}) and content:
+            output += ' o sin cuerpo'
+        outputs.setdefault(output, []).append(status)
+    output = ' · '.join('/'.join(codes) + ' ' + text for text, codes in outputs.items())
     errors = ', '.join(k for k in op['responses'] if k not in ok)
     observed = ', '.join(sorted(op['x-prueba-local']))
     detail = escape(op['description'].removeprefix('Acceso requerido — '))
     controller = op['x-controlador']
-    source = publicar.GITHUB + f'blob/{REV}/src/main/java/com/example/pettracker/controller/{controller}.java'
+    source = publicar.GITHUB + f'blob/{publicar.REV}/src/main/java/com/example/pettracker/controller/{controller}.java'
     refs = ' · '.join(op['x-requisitos'])
     return html(f"""<article id="{op['operationId']}" class="entry">
         <div class="uri"><span class="verb">{verb}</span>{url}</div>
         <h3>{escape(op['summary'])}</h3>
         <p><b>Acceso</b> &nbsp; {detail}</p><p>{inputs}<b>Entrada</b> &nbsp; {body}</p>
-        <p><b>Salida</b> &nbsp; {' / '.join(ok)} &nbsp; {output}</p>
+        <p><b>Salida</b> &nbsp; {output}</p>
         <p><b>Errores</b> &nbsp; {errors} &nbsp; · &nbsp; <b>Estados observados</b> &nbsp; {observed}</p>
         <footer><a href="{source}">{controller}</a> &nbsp; · &nbsp; {refs}</footer>
         </article>""")
@@ -123,7 +133,7 @@ def operation(path, method, op):
 def operations(spec):
     doc = html("""<main id="operaciones"><h1>Referencia de operaciones HTTP</h1>
       <p>Los campos de ruta son enteros de 64 bits obligatorios. En la consulta, un asterisco indica un parámetro obligatorio y «=» indica el valor predeterminado. Los corchetes designan listas. Los nombres de tipos enlazan con su definición y los controladores con su ubicación en el repositorio.</p>
-      <p>Las fichas distinguen errores previstos y estados observados en una muestra local. El catálogo de errores explica el alcance de los códigos. Los RF remiten al catálogo de requisitos.</p></main>""").main
+      <p>Los estados observados corresponden a la muestra histórica de ae182f1. El catálogo de errores explica el alcance de los códigos. Los RF remiten al catálogo de requisitos.</p></main>""").main
     for tag in spec['tags']:
         doc.append(html(f'<h2 id="grupo-{publicar.slug(tag["name"])}">{tag["name"]}</h2>'))
         for path, methods in spec['paths'].items():
@@ -165,7 +175,9 @@ def schemas(spec):
         card.append(html(f'<h3 id="dto-{name}">{name}</h3><p>{escape(schema["description"])}</p>'))
         if schema.get('nullable'):
             card.append(html('<p>El objeto completo admite null.</p>'))
-        if 'additionalProperties' in schema:
+        if schema.get('additionalProperties') is False:
+            card.append(html('<p>Solo se admiten los campos de la tabla.</p>'))
+        elif isinstance(schema.get('additionalProperties'), dict):
             card.append(html('<p>Valor por clave &nbsp; '+typename(schema['additionalProperties'])+'</p>'))
         if fields:
             rows = ''
@@ -196,7 +208,7 @@ def with_sources(chapters):
         for a in chapter.select('a[href]'):
             target = a['href']
             for kind in ('tree', 'blob'):
-                prefix = publicar.GITHUB + kind + '/' + REV + '/'
+                prefix = publicar.GITHUB + kind + '/' + publicar.REV + '/'
                 if target.startswith(prefix):
                     path = target[len(prefix):].split('#')[0]
                     if not (publicar.ROOT / path).exists():
@@ -205,10 +217,10 @@ def with_sources(chapters):
                     a.attrs.pop('data-link', None)
                     a['href'] = '#' + anchor
     doc = html(f"""<main id="fuentes"><h1>Archivos de referencia</h1>
-       <p>Ubicaciones en el repositorio firuappbe, revisión {REV}. Cada título indica un directorio
+       <p>Ubicaciones en el repositorio firuappbe, revisión {publicar.REV}. Cada título indica un directorio
        relativo a la raíz. Para inspeccionar un archivo de esa revisión con Git, sustituir la ruta
        del ejemplo por la del archivo elegido.</p>
-       <pre>git show {REV}:src/main/resources/application.yml</pre><section></section></main>""").main
+       <pre>git show {publicar.REV}:src/main/resources/application.yml</pre><section></section></main>""").main
     groups = {}
     for path, key in sorted(files.items()):
         folder, _, name = path.rpartition('/')
@@ -221,18 +233,20 @@ def with_sources(chapters):
 
 if __name__ == '__main__':
     publicar.CSS += CSS
-    publicar.REV = REV
     chosen = sys.argv[1:] or ['db','api']
     if set(chosen) - {'db','api'}:
         raise SystemExit('Uso: publicar-contratos.py [db] [api]')
     if 'db' in chosen:
+        publicar.REV = DB_REV
         publicar.publish('Base-de-datos','FIR-DB','Diseño de la base de datos',
             'Relaciones, diccionario de datos, transacciones, rendimiento y recuperación en PostgreSQL y PostGIS.',
             with_sources([publicar.section('base-datos.md'), dictionary()]))
     if 'api' in chosen:
         spec = json.loads((publicar.BASE / 'openapi.json').read_text(encoding='utf-8'))
-        if spec['info']['x-revision'] != REV:
-            raise ValueError('El contrato pertenece a otra revisión')
+        publicar.REV = spec['info']['x-revision']
+        if publicar.REV not in (publicar.BASE / 'api.md').read_text(encoding='utf-8'):
+            raise ValueError('La guía no identifica la revisión del contrato')
         publicar.publish('API','FIR-API','Especificación de la API',
             'Guía de integración, permisos, secuencias y referencia de operaciones y mensajes del backend.',
-            with_sources([publicar.section('api.md'), operations(spec), schemas(spec)]))
+            with_sources([publicar.section('api.md'), operations(spec), schemas(spec)]),
+            edition='1.0-rc.2', date='26 de diciembre de 2026')

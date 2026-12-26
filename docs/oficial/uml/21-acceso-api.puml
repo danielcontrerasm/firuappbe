@@ -1,8 +1,8 @@
 @startuml
 start
 :Recibir solicitud HTTP de /api;
-if (¿Bearer válido?) then (sí)
-  :Recuperar cuenta y autoridades\npara autenticar la petición;
+if (¿JWT válido y cuenta existente?) then (sí)
+  :Usar las autoridades de la cuenta\npara autenticar la petición;
 else (no)
   :Continuar sin autenticación JWT;
 endif
@@ -19,7 +19,7 @@ endif
 if (¿Se satisfacen los controles?) then (sí)
   :Ejecutar operación y responder\ncon JSON, archivo o sin cuerpo;
 else (no)
-  :Tratar el error de dominio\n400, 403, 404, 409 o 410;
+  :Tratar el error de dominio\n400, 401, 403, 404, 409 o 410;
 endif
 stop
 @enduml

@@ -8,30 +8,33 @@ participant "Correo" as Mail
 User -> API : POST /api/auth/register
 API -> BD : Buscar correo normalizado
 alt Correo ya registrado
-  API --> User : 400
+  API --> User : 409
 else Alta nueva
   API -> BD : Guardar usuario sin verificar
   API -> Verify : Enviar enlace
-  Verify -> BD : Sustituir token por hash y caducidad (24 h)
-  Verify -> Mail : Solicitar envío
-  Mail --> Verify : Resultado de envío
+  Verify -> BD : Leer cuenta y token bajo bloqueo
+  Verify -> Mail : Enviar fuera de la transacción
+  opt Envío correcto y cuenta aún pendiente
+    Verify -> BD : Revalidar bajo bloqueo y guardar hash\npor 24 h si otro envío no se adelantó
+  end
   Verify --> API : emailSent
   API --> User : 201 y resultado del envío
-  opt El usuario solicita otro enlace
-    User -> API : POST /api/auth/resend-verification
-    API -> Verify : Reemplazar token e intentar envío
-    API --> User : 200 y resultado
-  end
-  User -> API : GET /api/auth/verify-email?token=…
-  API -> Verify : Verificar enlace
-  Verify -> BD : Comprobar hash y vigencia
-  alt Token válido
-    Verify -> BD : Verificar cuenta y consumir token
-    API --> User : 200
-    User -> API : POST /api/auth/login
-    API --> User : JWT si las credenciales son válidas
-  else Token inválido o vencido
-    API --> User : 400
-  end
 end
+opt Reenvío a una dirección válida
+  User -> API : POST /api/auth/resend-verification
+  API -> Verify : Repetir envío solo si la cuenta está pendiente
+  note over Verify,BD : Si falla el envío, se conservan el token anterior y su vencimiento.
+  API --> User : 200 y mensaje genérico
+end
+User -> API : GET /api/auth/verify-email?token=…
+API -> Verify : Verificar enlace
+Verify -> BD : Bloquear cuenta y comprobar hash y vigencia
+alt Token válido
+  Verify -> BD : Verificar cuenta y consumir token
+  API --> User : 200
+else Token usado, inválido o vencido
+  API --> User : 400
+end
+User -> API : POST /api/auth/login
+API --> User : 200 con JWT, 401 por credenciales inválidas\no 403 si falta confirmar el correo
 @enduml

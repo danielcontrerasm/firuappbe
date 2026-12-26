@@ -2,10 +2,10 @@
   "openapi": "3.0.3",
   "info": {
     "title": "FiruApp · FIR-API",
-    "version": "1.0.0-rc.1",
-    "description": "Contrato del backend ae182f1. Las 88 operaciones agrupan 94 métodos Java. Las URLs de invitación y verificación tienen efecto de escritura. Usar datos de ensayo y mantener las credenciales fuera del contrato. Las respuestas de seguridad o sin contenido pueden llegar sin JSON. Los nombres RF enlazan conceptualmente con docs/catalogo-requisitos.md.",
-    "x-revision": "ae182f1",
-    "x-prueba-local": "Muestra de 142 intercambios locales con datos sintéticos. Cada operación indica el recuento por estado HTTP. El conjunto de códigos posibles es más amplio."
+    "version": "1.0.0-rc.2",
+    "description": "Contrato del backend 18b742e. Las 88 operaciones agrupan 99 métodos Java. Las URLs de invitación y verificación tienen efecto de escritura. Usar datos de ensayo y mantener las credenciales fuera del contrato. Las respuestas de seguridad o sin contenido pueden llegar sin JSON. Los nombres RF enlazan conceptualmente con docs/catalogo-requisitos.md.",
+    "x-revision": "18b742e",
+    "x-prueba-local": "Muestra histórica de 142 intercambios locales con datos sintéticos en ae182f1. Los recuentos por estado HTTP corresponden a esa revisión. Los ejemplos de vistas nuevas son ilustrativos."
   },
   "servers": [
     {
@@ -75,7 +75,7 @@
           "Identidad"
         ],
         "summary": "Registrar cuenta",
-        "description": "Acceso requerido — Público. Normaliza el correo y crea un USER sin verificar. El plan omitido queda en BASIC. Un correo repetido da 400. Comprobar emailSent incluso con 201.",
+        "description": "Acceso requerido — Público. Normaliza el correo y crea un USER sin verificar. El plan omitido queda en BASIC. Un correo repetido da 409. Comprobar emailSent incluso con 201.",
         "operationId": "Auth_register",
         "x-controlador": "AuthController",
         "x-metodos": [
@@ -120,6 +120,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Http415"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
           }
         },
         "x-prueba-local": {
@@ -181,7 +184,7 @@
           "Identidad"
         ],
         "summary": "Reenviar verificación",
-        "description": "Acceso requerido — Público. Solo se usa el correo. Sustituye el enlace anterior si hay cuenta pendiente. emailSent puede ser falso con 200.",
+        "description": "Acceso requerido — Público. Un correo válido recibe el mismo mensaje para cuentas pendientes, verificadas o inexistentes. Si el envío falla, el enlace anterior conserva su vigencia.",
         "operationId": "Auth_resendVerification",
         "x-controlador": "AuthController",
         "x-metodos": [
@@ -212,7 +215,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailActionResponse"
+                  "$ref": "#/components/schemas/MessageResponse"
                 }
               }
             }
@@ -235,7 +238,7 @@
           "Identidad"
         ],
         "summary": "Iniciar sesión",
-        "description": "Acceso requerido — Público. Credenciales válidas y correo verificado producen un token. Devuelve 400 por credenciales erróneas o verificación pendiente.",
+        "description": "Acceso requerido — Público. Una cuenta verificada con credenciales válidas obtiene un token. Las credenciales incorrectas dan 401 y la verificación pendiente con contraseña correcta da 403.",
         "operationId": "Auth_login",
         "x-controlador": "AuthController",
         "x-metodos": [
@@ -279,6 +282,26 @@
           },
           "415": {
             "$ref": "#/components/responses/Http415"
+          },
+          "401": {
+            "description": "Credenciales inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Correo pendiente de verificación.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
         "x-prueba-local": {
@@ -331,12 +354,14 @@
           "Mascotas"
         ],
         "summary": "Listar mascotas visibles",
-        "description": "Acceso requerido — Sesión. Sin view devuelve PetDto. Con view=compact devuelve PetCard. Visibilidad permanente antes de temporal, luego ID. ADMIN lista todas por ID. Las tarjetas pueden resolver el barrio.",
+        "description": "Acceso requerido — Sesión. Sin view se entrega PetDto. Con view=compact se entrega PetCard, o bien DashboardPet o DirectoryPet según context. Primero mascotas propias y compartidas permanentemente, después accesos temporales, por ID en cada bloque. ADMIN ve todas por ID. El directorio filtra las administrables después de paginar. Una página vacía no indica necesariamente el final.",
         "operationId": "PetList_pets",
         "x-controlador": "PetListController",
         "x-metodos": [
           "pets",
-          "cards"
+          "cards",
+          "dashboard",
+          "directory"
         ],
         "x-permiso": "Sesión",
         "x-requisitos": [
@@ -376,6 +401,19 @@
                 "compact"
               ]
             }
+          },
+          {
+            "name": "context",
+            "in": "query",
+            "required": false,
+            "description": "Solo selecciona una proyección adicional junto con view=compact. Omitir para mantener la vista básica.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "dashboard",
+                "directory"
+              ]
+            }
           }
         ],
         "responses": {
@@ -396,6 +434,18 @@
                       "items": {
                         "$ref": "#/components/schemas/PetCard"
                       }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DashboardPet"
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DirectoryPet"
+                      }
                     }
                   ]
                 },
@@ -411,6 +461,43 @@
                         "status": "ACTIVE",
                         "statusLabel": "Live",
                         "neighborhood": null
+                      }
+                    ]
+                  },
+                  "dashboard": {
+                    "summary": "Con view=compact y context=dashboard",
+                    "value": [
+                      {
+                        "id": 44,
+                        "name": "Luna",
+                        "type": "DOG",
+                        "race": null,
+                        "status": "ACTIVE",
+                        "age": 3,
+                        "weight": 12.5,
+                        "ownerName": "Ana",
+                        "canManage": true,
+                        "imageUrl": null,
+                        "city": "Bogotá",
+                        "neighborhood": "Centro"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "summary": "Con view=compact y context=directory",
+                    "value": [
+                      {
+                        "id": 44,
+                        "name": "Luna",
+                        "type": "DOG",
+                        "race": null,
+                        "status": "ACTIVE",
+                        "age": 3,
+                        "weight": 12.5,
+                        "ownerName": "Ana",
+                        "canManage": true,
+                        "imageUrl": null,
+                        "createdAt": "2026-01-01T00:00:00Z"
                       }
                     ]
                   }
@@ -937,12 +1024,13 @@
           "Posiciones"
         ],
         "summary": "Consultar mapa de últimas posiciones",
-        "description": "Acceso requerido — Sesión. Sin view devuelve LocationDTO. Con view=compact devuelve MapPoint sin direcciones. Solo propias o compartidas permanentemente con punto. ADMIN sigue ese filtro. Orden por mascota y desempate del último punto por ID mayor.",
+        "description": "Acceso requerido — Sesión. Sin view se entrega LocationDTO. Con view=compact se entrega MapPoint sin direcciones. Al añadir context=dashboard se entrega DashboardPoint. Solo mascotas propias o compartidas permanentemente con ubicación, también para ADMIN. Orden por mascota. Se elige la marca temporal más reciente y se desempata por ID mayor.",
         "operationId": "PetList_locations",
         "x-controlador": "PetListController",
         "x-metodos": [
           "locations",
-          "points"
+          "points",
+          "dashboardPoints"
         ],
         "x-permiso": "Sesión",
         "x-requisitos": [
@@ -958,6 +1046,18 @@
               "type": "string",
               "enum": [
                 "compact"
+              ]
+            }
+          },
+          {
+            "name": "context",
+            "in": "query",
+            "required": false,
+            "description": "Solo selecciona una proyección adicional junto con view=compact. Omitir para mantener la vista básica.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "dashboard"
               ]
             }
           }
@@ -980,6 +1080,12 @@
                       "items": {
                         "$ref": "#/components/schemas/MapPoint"
                       }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DashboardPoint"
+                      }
                     }
                   ]
                 },
@@ -996,6 +1102,24 @@
                         "batteryVoltage": null,
                         "petName": "Luna",
                         "timestamp": "2026-12-25T15:00:00"
+                      }
+                    ]
+                  },
+                  "dashboard": {
+                    "summary": "Con view=compact y context=dashboard",
+                    "value": [
+                      {
+                        "id": 748,
+                        "petId": 44,
+                        "latitude": 4.65,
+                        "longitude": -74.09,
+                        "batteryPercent": null,
+                        "batteryVoltage": null,
+                        "petName": "Luna",
+                        "timestamp": "2026-12-25T15:00:00",
+                        "address": null,
+                        "city": "Bogotá",
+                        "neighborhood": "Centro"
                       }
                     ]
                   }
@@ -2990,6 +3114,18 @@
           "RF-GRU-014",
           "RF-PLA-005"
         ],
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "description": "El valor completo return=minimal solicita una respuesta sin cuerpo. Se ignoran diferencias entre mayúsculas y minúsculas. Cualquier otro valor conserva la respuesta con SearchGroupDto.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "return=minimal"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3033,12 +3169,28 @@
         },
         "responses": {
           "201": {
-            "description": "Alta procesada.",
+            "description": "Grupo creado. Con Prefer return=minimal se devuelven Location y Preference-Applied sin cuerpo. En los demás casos se devuelve el grupo.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SearchGroupDto"
                 }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Ruta del nuevo grupo en la respuesta mínima.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "/api/search-groups/17"
+              },
+              "Preference-Applied": {
+                "description": "El servidor aplicó la preferencia de respuesta sin cuerpo.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "return=minimal"
               }
             }
           },
@@ -3067,11 +3219,12 @@
           "Grupos"
         ],
         "summary": "Explorar grupos",
-        "description": "Acceso requerido — Sesión. Consulta los grupos descubribles para la cuenta. ADMIN recibe el listado general.",
+        "description": "Una sesión permite ver los grupos públicos activos y aquellos en los que se conserva una membresía activa, incluidos los cerrados. ADMIN ve todos. Orden por ID descendente. El parámetro view=compact solicita la vista resumida.",
         "operationId": "SearchGroup_listAll",
         "x-controlador": "SearchGroupController",
         "x-metodos": [
-          "listAll"
+          "listAll",
+          "cards"
         ],
         "x-permiso": "Sesión",
         "x-requisitos": [
@@ -3082,7 +3235,7 @@
             "name": "page",
             "in": "query",
             "required": false,
-            "description": "Página desde cero. Los valores negativos se ajustan a cero.",
+            "description": "Página desde cero. Los valores negativos se ajustan a cero. Un desplazamiento superior a 2147483647 filas tras ajustar página y tamaño devuelve 400.",
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -3099,6 +3252,18 @@
               "format": "int32",
               "default": 50
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "description": "Con compact se devuelve SearchGroupCard. Al omitir el parámetro se conserva la lista completa de campos.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "compact"
+              ]
+            }
           }
         ],
         "responses": {
@@ -3107,9 +3272,42 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SearchGroupDto"
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SearchGroupDto"
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SearchGroupCard"
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "compact": {
+                    "summary": "Grupo privado visto por su creadora",
+                    "value": [
+                      {
+                        "id": 17,
+                        "groupName": "Buscando a Luna",
+                        "visibility": "PRIVATE",
+                        "description": "Revisar el parque",
+                        "status": "ACTIVE",
+                        "area": "Parque central",
+                        "city": "Bogotá",
+                        "petName": "Luna",
+                        "membersCount": 2,
+                        "canClose": true,
+                        "canManageMembers": true,
+                        "canViewRoster": true,
+                        "activeMember": true,
+                        "revokedMember": false
+                      }
+                    ]
                   }
                 }
               }
@@ -3157,6 +3355,16 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "description": "El valor completo return=minimal solicita una respuesta sin cuerpo. Se ignoran diferencias entre mayúsculas y minúsculas. Cualquier otro valor conserva la respuesta con SearchGroupDto.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "return=minimal"
           }
         ],
         "requestBody": {
@@ -3206,6 +3414,18 @@
                 "schema": {
                   "$ref": "#/components/schemas/SearchGroupDto"
                 }
+              }
+            }
+          },
+          "204": {
+            "description": "Operación completada sin cuerpo al aplicar return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "El servidor aplicó la preferencia de respuesta sin cuerpo.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "return=minimal"
               }
             }
           },
@@ -3308,6 +3528,16 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "description": "El valor completo return=minimal solicita una respuesta sin cuerpo. Se ignoran diferencias entre mayúsculas y minúsculas. Cualquier otro valor conserva la respuesta con SearchGroupDto.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "return=minimal"
           }
         ],
         "responses": {
@@ -3318,6 +3548,18 @@
                 "schema": {
                   "$ref": "#/components/schemas/SearchGroupDto"
                 }
+              }
+            }
+          },
+          "204": {
+            "description": "Operación completada sin cuerpo al aplicar return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "El servidor aplicó la preferencia de respuesta sin cuerpo.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "return=minimal"
               }
             }
           },
@@ -3454,7 +3696,7 @@
             "name": "page",
             "in": "query",
             "required": false,
-            "description": "Página desde cero. Los valores negativos se ajustan a cero.",
+            "description": "Página desde cero. Los valores negativos se ajustan a cero. Un desplazamiento superior a 2147483647 filas tras ajustar página y tamaño devuelve 400.",
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -3552,7 +3794,7 @@
             }
           },
           "202": {
-            "description": "Solicitud de reingreso pendiente.",
+            "description": "Solicitud pendiente, nueva o reutilizada. La membresía sigue revocada y petId y petName del voluntario son nulos.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3587,7 +3829,7 @@
           "Grupos"
         ],
         "summary": "Agregar voluntario",
-        "description": "Acceso requerido — Gestor del grupo. Comprueba grupo, usuario y estado de la membresía. El alta manual de un expulsado requiere resolver su reingreso.",
+        "description": "Un gestor puede incorporar o reactivar a un voluntario. Si ya está activo, recibe 201 sin duplicar la membresía ni la notificación. Un grupo cerrado o una membresía revocada devuelve 409.",
         "operationId": "SearchGroup_addVolunteer",
         "x-controlador": "SearchGroupController",
         "x-metodos": [
@@ -3653,7 +3895,7 @@
           "Grupos"
         ],
         "summary": "Expulsar voluntario",
-        "description": "Acceso requerido — Gestor del grupo. Revoca la membresía. Quien conserve facultades de gestor mantiene acceso al chat. No permite expulsar al creador.",
+        "description": "Un gestor puede revocar una membresía activa. La revocación repetida devuelve 204. Intentar expulsar al creador o a quien ya salió voluntariamente devuelve 409. Los gestores conservan sus permisos de chat.",
         "operationId": "SearchGroup_removeVolunteer",
         "x-controlador": "SearchGroupController",
         "x-metodos": [
@@ -3697,6 +3939,9 @@
           },
           "404": {
             "$ref": "#/components/responses/Http404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
           }
         },
         "x-prueba-local": {
@@ -3710,7 +3955,7 @@
           "Grupos"
         ],
         "summary": "Revisar reingresos pendientes",
-        "description": "Acceso requerido — Creador. Solo solicitudes PENDING del grupo, de la más antigua a la más reciente.",
+        "description": "Solo el creador puede consultar las solicitudes PENDING, ordenadas por fecha de creación e ID ascendentes. Si se omiten page y size, devuelve todas. Cualquiera de los dos parámetros activa la paginación.",
         "operationId": "SearchGroup_pendingRejoinRequests",
         "x-controlador": "SearchGroupController",
         "x-metodos": [
@@ -3729,6 +3974,26 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Página desde cero. Si solo se envía size, se usa la primera página. Los valores negativos se ajustan a cero. Un desplazamiento superior a 2147483647 filas tras ajustar página y tamaño devuelve 400.",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "description": "Si solo se envía page, se usan 50 resultados. El tamaño se ajusta al intervalo de 1 a 100.",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
             }
           }
         ],
@@ -3767,7 +4032,7 @@
           "Grupos"
         ],
         "summary": "Aprobar reingreso",
-        "description": "Acceso requerido — Creador. Bloquea el grupo, valida la solicitud y reactiva la membresía revocada. Una resolución previa o estado incompatible produce 409.",
+        "description": "Solo el creador puede reactivar al miembro revocado. Se devuelve 409 si el grupo está cerrado, la solicitud ya fue resuelta o la membresía cambió.",
         "operationId": "SearchGroup_approveRejoinRequest",
         "x-controlador": "SearchGroupController",
         "x-metodos": [
@@ -3835,7 +4100,7 @@
           "Grupos"
         ],
         "summary": "Rechazar reingreso",
-        "description": "Acceso requerido — Creador. Resuelve la solicitud sin restaurar la membresía. Una solicitud ya resuelta produce 409.",
+        "description": "Solo el creador puede rechazar la solicitud, incluso si el grupo está cerrado. El voluntario sigue revocado. Una solicitud ya resuelta devuelve 409.",
         "operationId": "SearchGroup_rejectRejoinRequest",
         "x-controlador": "SearchGroupController",
         "x-metodos": [
@@ -3903,7 +4168,7 @@
           "Grupos"
         ],
         "summary": "Buscar candidatos",
-        "description": "Acceso requerido — ADMIN. El texto recortado debe tener de 2 a 100 unidades UTF-16. El grupo cerrado produce 409.",
+        "description": "Solo ADMIN puede buscar por nombre o correo. Se excluyen miembros activos y expulsados. Se ordena por nombre y correo. Un grupo cerrado devuelve 409.",
         "operationId": "SearchGroup_memberCandidates",
         "x-controlador": "SearchGroupController",
         "x-metodos": [
@@ -3928,7 +4193,7 @@
             "name": "q",
             "in": "query",
             "required": true,
-            "description": "Texto de búsqueda. Se recortan los extremos y se exigen entre 2 y 100 unidades UTF-16.",
+            "description": "Texto de búsqueda. Se recortan los extremos y se exigen entre 2 y 100 unidades UTF-16. El texto recortado no puede contener el carácter nulo.",
             "schema": {
               "type": "string"
             }
@@ -3937,7 +4202,7 @@
             "name": "page",
             "in": "query",
             "required": false,
-            "description": "Página desde cero. Los valores negativos se ajustan a cero.",
+            "description": "Página desde cero. Los valores negativos se ajustan a cero. Un desplazamiento superior a 2147483647 filas tras ajustar página y tamaño devuelve 400.",
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -4044,11 +4309,12 @@
           "Grupos"
         ],
         "summary": "Listar voluntarios activos",
-        "description": "Acceso requerido — Dueño de la mascota o ADMIN. Comprueba visibilidad y luego titularidad. Un miembro corriente carece de este permiso.",
+        "description": "Solo el dueño de la mascota o ADMIN puede ver los miembros activos, por ID de membresía descendente. Un grupo oculto o ausente devuelve 404. Sin permiso sobre un grupo visible se recibe 403. El parámetro view=compact solicita la vista resumida.",
         "operationId": "SearchGroup_volunteers",
         "x-controlador": "SearchGroupController",
         "x-metodos": [
-          "volunteers"
+          "volunteers",
+          "volunteerCards"
         ],
         "x-permiso": "Dueño de la mascota o ADMIN",
         "x-requisitos": [
@@ -4069,7 +4335,7 @@
             "name": "page",
             "in": "query",
             "required": false,
-            "description": "Página desde cero. Los valores negativos se ajustan a cero.",
+            "description": "Página desde cero. Los valores negativos se ajustan a cero. Un desplazamiento superior a 2147483647 filas tras ajustar página y tamaño devuelve 400.",
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -4086,6 +4352,18 @@
               "format": "int32",
               "default": 50
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "description": "Con compact se devuelve VolunteerCard. Al omitir el parámetro se conserva la lista completa de campos.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "compact"
+              ]
+            }
           }
         ],
         "responses": {
@@ -4094,9 +4372,36 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/VolunteerDto"
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/VolunteerDto"
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/VolunteerCard"
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "compact": {
+                    "summary": "Miembros vistos por la dueña de la mascota",
+                    "value": [
+                      {
+                        "userId": 32,
+                        "userName": "Camilo",
+                        "canRemove": true
+                      },
+                      {
+                        "userId": 21,
+                        "userName": "Ana",
+                        "canRemove": false
+                      }
+                    ]
                   }
                 }
               }
@@ -4138,7 +4443,7 @@
             "name": "page",
             "in": "query",
             "required": false,
-            "description": "Página desde cero. Los valores negativos se ajustan a cero.",
+            "description": "Página desde cero. Los valores negativos se ajustan a cero. Un desplazamiento superior a 2147483647 filas tras ajustar página y tamaño devuelve 400.",
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -4189,7 +4494,7 @@
           "Grupos"
         ],
         "summary": "Consultar opciones de reingreso",
-        "description": "Acceso requerido — Sesión. Permite identificar grupos y solicitudes de retorno de la cuenta actual.",
+        "description": "Devuelve los grupos activos donde la cuenta fue expulsada, incluidos los privados. Indica si existe una solicitud pendiente. Orden por ID de membresía descendente.",
         "operationId": "SearchGroup_myRejoinOptions",
         "x-controlador": "SearchGroupController",
         "x-metodos": [
@@ -4204,7 +4509,7 @@
             "name": "page",
             "in": "query",
             "required": false,
-            "description": "Página desde cero. Los valores negativos se ajustan a cero.",
+            "description": "Página desde cero. Los valores negativos se ajustan a cero. Un desplazamiento superior a 2147483647 filas tras ajustar página y tamaño devuelve 400.",
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -4255,7 +4560,7 @@
           "Chat de búsqueda"
         ],
         "summary": "Leer mensajes del grupo",
-        "description": "Acceso requerido — Gestor o miembro activo. Orden ascendente de creación e ID. Un grupo público tampoco da acceso automático al chat. Sin acceso se responde 404.",
+        "description": "El creador, el dueño de la mascota, ADMIN y los miembros activos sin revocación pueden leer el historial incluso tras el cierre. La visibilidad pública no concede acceso. Sin acceso se devuelve 404. Orden por fecha de creación e ID ascendentes.",
         "operationId": "SearchGroupChat_listMessages",
         "x-controlador": "SearchGroupChatController",
         "x-metodos": [
@@ -4280,7 +4585,7 @@
             "name": "page",
             "in": "query",
             "required": false,
-            "description": "Página desde cero. Los valores negativos se ajustan a cero.",
+            "description": "Página desde cero. Los valores negativos se ajustan a cero. Un desplazamiento superior a 2147483647 filas tras ajustar página y tamaño devuelve 400.",
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -4332,7 +4637,7 @@
           "Chat de búsqueda"
         ],
         "summary": "Publicar mensaje de grupo",
-        "description": "Acceso requerido — Gestor o miembro activo. Bloquea el grupo. Tras trim, texto no vacío de hasta 2000 unidades UTF-16. Un grupo cerrado produce 409.",
+        "description": "Tras bloquear el grupo se comprueba el permiso de chat. Sin acceso se devuelve 404. Un grupo cerrado devuelve 409. Cada envío válido crea un mensaje, aunque el texto se repita.",
         "operationId": "SearchGroupChat_addMessage",
         "x-controlador": "SearchGroupChatController",
         "x-metodos": [
@@ -4406,7 +4711,7 @@
           "Chat de búsqueda"
         ],
         "summary": "Cargar última página del chat",
-        "description": "Acceso requerido — Gestor o miembro activo. Devuelve page y messages. Conservar el mismo tamaño al consultar páginas previas.",
+        "description": "Mismos permisos y orden cronológico que el historial. Devuelve la última página numerada desde cero, que puede estar incompleta. Con 51 mensajes y size=50 devuelve la página 1 con un solo mensaje. Sin mensajes devuelve la página 0 vacía. Mantener el mismo tamaño al consultar páginas anteriores.",
         "operationId": "SearchGroupChat_listLatestMessages",
         "x-controlador": "SearchGroupChatController",
         "x-metodos": [
@@ -6283,6 +6588,151 @@
           }
         }
       },
+      "DashboardPet": {
+        "type": "object",
+        "description": "Ficha para el panel. Sin permiso de ubicación, ciudad y barrio son nulos.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "type",
+          "race",
+          "status",
+          "age",
+          "weight",
+          "ownerName",
+          "canManage",
+          "city",
+          "neighborhood",
+          "imageUrl"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "type": {
+            "type": "string",
+            "nullable": true
+          },
+          "race": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "ACTIVE",
+              "LOST",
+              null
+            ]
+          },
+          "age": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "weight": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "ownerName": {
+            "type": "string",
+            "nullable": true
+          },
+          "canManage": {
+            "type": "boolean",
+            "description": "Verdadero para el dueño o un administrador."
+          },
+          "city": {
+            "type": "string",
+            "nullable": true
+          },
+          "neighborhood": {
+            "type": "string",
+            "nullable": true
+          },
+          "imageUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Ruta relativa para obtener la imagen."
+          }
+        }
+      },
+      "DashboardPoint": {
+        "type": "object",
+        "description": "Última posición con etiquetas de ubicación disponibles para el mapa.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "petId",
+          "latitude",
+          "longitude",
+          "batteryPercent",
+          "batteryVoltage",
+          "petName",
+          "timestamp",
+          "address",
+          "city",
+          "neighborhood"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "petId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double"
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double"
+          },
+          "batteryPercent": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "batteryVoltage": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "petName": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "nullable": true,
+            "example": "2026-11-06T14:30:00",
+            "description": "Fecha y hora local ISO 8601 sin desplazamiento horario."
+          },
+          "address": {
+            "type": "string",
+            "nullable": true
+          },
+          "city": {
+            "type": "string",
+            "nullable": true
+          },
+          "neighborhood": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "DatabaseMetrics": {
         "type": "object",
         "description": "Transacciones y conexiones de la base actual según pg_stat_database y pg_stat_activity. Solo appOpenConnections filtra por application_name.",
@@ -6323,6 +6773,79 @@
           "idleInTransactionConnections": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "DirectoryPet": {
+        "type": "object",
+        "description": "Ficha de una mascota administrable de la página solicitada. No incluye datos de ubicación.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "type",
+          "race",
+          "status",
+          "age",
+          "weight",
+          "ownerName",
+          "canManage",
+          "createdAt",
+          "imageUrl"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "type": {
+            "type": "string",
+            "nullable": true
+          },
+          "race": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "ACTIVE",
+              "LOST",
+              null
+            ]
+          },
+          "age": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "weight": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "ownerName": {
+            "type": "string",
+            "nullable": true
+          },
+          "canManage": {
+            "type": "boolean",
+            "description": "Verdadero para el dueño o un administrador."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "imageUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Ruta relativa para obtener la imagen."
           }
         }
       },
@@ -6884,7 +7407,8 @@
             "example": "2026-11-06T14:30:00",
             "description": "Fecha y hora local ISO 8601 sin desplazamiento horario."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "MessagePage": {
         "type": "object",
@@ -6904,13 +7428,14 @@
             "items": {
               "$ref": "#/components/schemas/SearchGroupMessageDto"
             },
-            "description": "Orden ascendente de creación e identificador."
+            "description": "Orden ascendente de creación e identificador.",
+            "maxItems": 200
           }
         }
       },
       "MessageResponse": {
         "type": "object",
-        "description": "Confirmación de la verificación del correo.",
+        "description": "Confirmación de verificación o respuesta genérica a la solicitud de reenvío.",
         "required": [
           "message"
         ],
@@ -6971,7 +7496,8 @@
             "type": "string",
             "nullable": true
           }
-        }
+        },
+        "additionalProperties": false
       },
       "PetDto": {
         "type": "object",
@@ -7287,26 +7813,29 @@
         "type": "object",
         "description": "Registro de una cuenta USER pendiente de verificación de correo. El controlador respeta el plan enviado.",
         "required": [
+          "name",
           "email",
           "password"
         ],
         "properties": {
           "name": {
             "type": "string",
-            "nullable": true
+            "description": "Entre 1 y 255 caracteres después de quitar espacios en los extremos."
           },
           "email": {
             "type": "string",
-            "description": "El servidor recorta espacios y convierte el valor a minúsculas."
+            "description": "Dirección de correo válida de hasta 255 caracteres tras recortar espacios y convertir a minúsculas."
           },
           "password": {
             "type": "string",
             "format": "password",
-            "writeOnly": true
+            "writeOnly": true,
+            "description": "Debe contener texto y ocupar hasta 72 bytes en UTF-8."
           },
           "phone": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "maxLength": 255
           },
           "plan": {
             "type": "string",
@@ -7323,13 +7852,14 @@
       },
       "ResendVerificationRequest": {
         "type": "object",
-        "description": "El reenvío reutiliza LoginRequest y solo consulta el correo.",
+        "description": "Correo al que se solicita el reenvío de la verificación.",
         "required": [
           "email"
         ],
         "properties": {
           "email": {
-            "type": "string"
+            "type": "string",
+            "description": "Dirección de correo válida de hasta 255 caracteres tras recortar espacios y convertir a minúsculas."
           }
         }
       },
@@ -7409,6 +7939,93 @@
           }
         }
       },
+      "SearchGroupCard": {
+        "type": "object",
+        "description": "Vista resumida del grupo para el panel y la edición. Excluye contactos, enlace de WhatsApp, datos del creador y lista de miembros, incluso para ADMIN.",
+        "required": [
+          "id",
+          "groupName",
+          "visibility",
+          "description",
+          "status",
+          "area",
+          "city",
+          "petName",
+          "membersCount",
+          "canClose",
+          "canManageMembers",
+          "canViewRoster",
+          "activeMember",
+          "revokedMember"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "groupName": {
+            "type": "string",
+            "nullable": true
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "PRIVATE",
+              "PUBLIC"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "ACTIVE",
+              "CLOSED",
+              null
+            ]
+          },
+          "area": {
+            "type": "string",
+            "nullable": true
+          },
+          "city": {
+            "type": "string",
+            "nullable": true
+          },
+          "petName": {
+            "type": "string",
+            "nullable": true
+          },
+          "membersCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Cantidad de miembros activos, independiente de la visibilidad de la lista."
+          },
+          "canClose": {
+            "type": "boolean",
+            "description": "Verdadero para el creador del grupo."
+          },
+          "canManageMembers": {
+            "type": "boolean",
+            "description": "Verdadero para ADMIN, el creador o el dueño de la mascota."
+          },
+          "canViewRoster": {
+            "type": "boolean",
+            "description": "Verdadero para ADMIN o el dueño de la mascota. Consultar el recurso de voluntarios del grupo."
+          },
+          "activeMember": {
+            "type": "boolean"
+          },
+          "revokedMember": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "SearchGroupCreateRequest": {
         "type": "object",
         "description": "Creación de grupo. El servidor fija ACTIVE, toma al creador de la sesión y lo incorpora al grupo. Los datos de mascota se obtienen mediante petId.",
@@ -7462,7 +8079,8 @@
             "type": "number",
             "format": "double",
             "nullable": true,
-            "minimum": 0
+            "minimum": 0,
+            "description": "Valor finito y no negativo."
           },
           "petName": {
             "type": "string",
@@ -7508,7 +8126,7 @@
               "nullable": true
             },
             "nullable": true,
-            "description": "Solo ADMIN puede añadir miembros iniciales. Se omiten valores nulos, repetidos y el propio creador."
+            "description": "Solo ADMIN puede añadir miembros iniciales. Se omiten valores nulos, repetidos y el propio creador. Si ADMIN incluye un usuario inexistente se rechaza el alta con 400."
           },
           "whatsappGroupLink": {
             "type": "string",
@@ -7726,7 +8344,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000,
-            "description": "Enviar texto con contenido. La comprobación de longitud usa String.length() tras trim()."
+            "description": "Se rechaza el carácter nulo. Tras trim(), el texto debe tener contenido y ocupar como máximo 2000 unidades UTF-16."
           }
         }
       },
@@ -7814,7 +8432,8 @@
             "type": "number",
             "format": "double",
             "nullable": true,
-            "minimum": 0
+            "minimum": 0,
+            "description": "Valor finito y no negativo."
           },
           "whatsappGroupLink": {
             "type": "string",
@@ -8281,6 +8900,30 @@
             "type": "string"
           }
         }
+      },
+      "VolunteerCard": {
+        "type": "object",
+        "description": "Miembro activo en la vista resumida, sin teléfono ni correo.",
+        "required": [
+          "userId",
+          "userName",
+          "canRemove"
+        ],
+        "properties": {
+          "userId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "userName": {
+            "type": "string",
+            "nullable": true
+          },
+          "canRemove": {
+            "type": "boolean",
+            "description": "El creador permanece en el grupo y no se puede expulsar."
+          }
+        },
+        "additionalProperties": false
       },
       "VolunteerDto": {
         "type": "object",

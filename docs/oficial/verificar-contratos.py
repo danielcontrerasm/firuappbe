@@ -26,10 +26,13 @@ METHOD = re.compile(
     re.S,
 )
 PARAM = re.compile(
-    r"@(PathVariable|RequestParam|RequestPart|RequestBody)\b(?:\(([^)]*)\))?\s+([\w.]+)\s+(\w+)"
+    r"@(PathVariable|RequestParam|RequestPart|RequestBody|RequestHeader)\b(?:\(([^)]*)\))?\s+([\w.]+)\s+(\w+)"
 )
-TYPES = {"Long": ("integer", "int64"), "int": ("integer", "int32"),
-         "String": ("string", None), "LocalDate": ("string", "date")}
+TYPES = {"Long": ("integer", "int64"), "long": ("integer", "int64"),
+         "int": ("integer", "int32"), "Integer": ("integer", "int32"),
+         "Double": ("number", "double"), "double": ("number", "double"),
+         "String": ("string", None), "boolean": ("boolean", None),
+         "LocalDate": ("string", "date"), "Instant": ("string", "date-time")}
 Handler = namedtuple("Handler", "controller name result mapping arguments")
 
 
@@ -64,18 +67,73 @@ def routes():
     return found
 
 
+def list_views(label, handlers):
+    """Agrupa los métodos de una ruta según las condiciones params de Spring."""
+    if not any(re.search(r"\bparams\s*=", h.mapping) for h in handlers):
+        return {}
+    views = {}
+    for h in handlers:
+        clause = re.search(r'\bparams\s*=\s*(\{[^}]*\}|"[^"]+")', h.mapping)
+        require(clause or not re.search(r"\bparams\s*=", h.mapping),
+                f"{label} condición sin interpretar en {h.name}.")
+        conditions = re.findall(r'"([^"]+)"', clause[1]) if clause else []
+        if not clause or conditions == ["!view"]:
+            key = "full"
+        else:
+            require("view=compact" in conditions, f"{label} condiciones no reconocidas {conditions}.")
+            conditions.remove("view=compact")
+            require(not conditions or (len(conditions) == 1 and re.fullmatch(r"context=\w+", conditions[0])),
+                    f"{label} contexto no reconocido {conditions}.")
+            key = conditions[0].split("=")[1] if conditions else "compact"
+        item = re.fullmatch(r"List<(\w+)>", h.result)
+        require(item and key not in views, f"{label} variante inválida o duplicada en {h.name}.")
+        views[key] = item[1]
+    require({"full", "compact"} <= views.keys(), f"{label} requiere listas completa y compacta.")
+    return views
+
+
+def check_record(name, schema):
+    """Las proyecciones compactas son records planos. Verificar incluso los campos anulables."""
+    source = (JAVA / "dto" / f"{name}.java").read_text(encoding="utf-8")
+    record = re.search(rf"\brecord\s+{name}\s*\(([^)]*)\)", source)
+    require(record, f"{name} debe ser un record.")
+    fields = {}
+    for part in record[1].split(","):
+        java_type, field = part.split()
+        fields[field] = TYPES[java_type]
+    compare(f"{name} campos", fields, schema["properties"])
+    compare(f"{name} campos obligatorios", fields, schema.get("required", []))
+    for field, definition in fields.items():
+        prop = schema["properties"][field]
+        require((prop["type"], prop.get("format")) == definition,
+                f"{name}.{field} debe tener tipo y formato {definition}.")
+
+
+def check_prefer(label, handlers, responses):
+    # Tanto JSON como multipart deben aceptar la misma preferencia.
+    require(all(any(a == "RequestHeader" and '"Prefer"' in opts for a, opts, _, _ in h.arguments)
+                for h in handlers), f"{label} falta Prefer en una variante.")
+    created = label == "POST /api/search-groups"
+    status = "201" if created else "204"
+    require(status in responses, f"{label} falta la respuesta mínima {status}.")
+    response = responses[status]
+    headers = response.get("headers", {})
+    for name in (["Location", "Preference-Applied"] if created else ["Preference-Applied"]):
+        require(headers.get(name, {}).get("schema", {}).get("type") == "string",
+                f"{label} falta la cabecera {name} en {status}.")
+    require(created or "content" not in response, f"{label} la respuesta 204 no admite cuerpo.")
+    regular = responses["201" if created else "200"]
+    require(regular["content"][JSON]["schema"]["$ref"] == "#/components/schemas/SearchGroupDto",
+            f"{label} debe mantener la respuesta con el grupo.")
+
+
 def parameters(label, handlers, operation):
     expected = {}
     parts = {}
     content = operation.get("requestBody", {}).get("content", {})
     media = set()
-    views = {}
+    views = list_views(label, handlers)
     for handler in handlers:
-        view = re.search(r'params\s*=\s*"([^"]+)"', handler.mapping)
-        if view:
-            item = re.search(r"List<(\w+)>", handler.result)
-            require(item, f"{label} debe devolver una lista para {view[1]}.")
-            views[view[1]] = item[1]
         for annotation, options, java_type, field in handler.arguments:
             alias = re.search(r'^(?:(?:value|name)\s*=\s*)?"([^"]+)"', options.strip())
             name = alias[1] if alias else field
@@ -94,9 +152,11 @@ def parameters(label, handlers, operation):
                 media.add(FORM)
                 parts[name] = (java_type, required)
             else:
-                location = "path" if annotation == "PathVariable" else "query"
+                location = {"PathVariable": "path", "RequestParam": "query", "RequestHeader": "header"}[annotation]
                 value = default[1] if default else None
-                if default and java_type == "int":
+                require(default or "defaultValue" not in options,
+                        f"{label} valor predeterminado sin interpretar en {name}.")
+                if default and java_type in ("int", "Integer"):
                     value = int(value)
                 definition = (required, *TYPES[java_type], value)
                 require(expected.setdefault((location, name), definition) == definition,
@@ -119,23 +179,31 @@ def parameters(label, handlers, operation):
                         f"{label} la parte {name} debe compartir el esquema JSON.")
 
     params = {(p["in"], p["name"]): p for p in operation.get("parameters", [])}
+    if ("header", "Prefer") in expected:
+        check_prefer(label, handlers, operation["responses"])
     if views:
-        compare(f"{label} variantes Spring", ["!view", "view=compact"], views)
         expected["query", "view"] = (False, "string", None, None)
-        require(params["query", "view"]["schema"].get("enum") == ["compact"],
-                f"{label} valor de view incorrecto.")
-        variants = operation["responses"]["200"]["content"][JSON]["schema"]["anyOf"]
+        require(params.get(("query", "view"), {}).get("schema", {}).get("enum") == ["compact"],
+                f"{label} falta view o su valor es incorrecto.")
+        contexts = views.keys() - {"full", "compact"}
+        if contexts:
+            expected["query", "context"] = (False, "string", None, None)
+            context = params.get(("query", "context"), {})
+            compare(f"{label} contextos", contexts, context.get("schema", {}).get("enum", []))
+        variants = operation["responses"]["200"]["content"][JSON]["schema"].get("anyOf", [])
+        require(len(variants) == len(views) and all(v.get("type") == "array" for v in variants),
+                f"{label} se espera una lista por cada vista.")
         compare(f"{label} variantes de salida", views.values(),
-                [v["items"]["$ref"].split("/")[-1] for v in variants])
+                [v["items"]["$ref"].removeprefix("#/components/schemas/") for v in variants])
     compare(f"{label} parámetros", expected, params)
     for key, param in params.items():
         schema = param["schema"]
         actual = (param.get("required", False), schema["type"], schema.get("format"), schema.get("default"))
         require(expected[key] == actual, f"{label} {key}. Java {expected[key]}, OpenAPI {actual}.")
-    return views.get("view=compact")
+    return views
 
 
-def examples(spec, operations, compact):
+def examples(spec, operations, views):
     # evolve conserva el documento raíz para resolver las referencias locales.
     read = OAS30ReadValidator(spec, format_checker=OAS30ReadValidator.FORMAT_CHECKER)
     write = OAS30WriteValidator(spec, format_checker=OAS30WriteValidator.FORMAT_CHECKER)
@@ -150,9 +218,9 @@ def examples(spec, operations, compact):
                     samples["example"] = obj["example"]
                 for name, sample in samples.items():
                     schema = obj["schema"]
-                    if name == "compact" and compact[route]:
+                    if code == "200" and name in views[route]:
                         schema = next(v for v in schema["anyOf"]
-                                      if v["items"]["$ref"].endswith("/" + compact[route]))
+                                      if v["items"]["$ref"].endswith("/" + views[route][name]))
                     error = next(validator.evolve(schema=schema).iter_errors(sample), None)
                     if error:
                         raise ValueError(f"{route} {code} {mime} {name} {error.json_path} {error.message}")
@@ -171,7 +239,7 @@ def verify_api():
     codes = set(re.findall(r"^\|\s*(RF-[A-Z]+-\d+)\s*\|", catalogue, re.M))
     java = routes()
     compare("Operaciones HTTP", java, operations)
-    used, compact, observations = set(), {}, Counter()
+    used, views, observations = set(), {}, Counter()
     for key, handlers in java.items():
         label, op = " ".join(key), operations[key]
         compare(f"{label} controlador", [h.controller for h in handlers], [op["x-controlador"]])
@@ -179,7 +247,10 @@ def verify_api():
         rf = set(op["x-requisitos"])
         require(rf and rf <= codes, f"{label} sin RF o con referencias ausentes {sorted(rf - codes)}.")
         used.update(rf)
-        compact[key] = parameters(label, handlers, op)
+        views[key] = parameters(label, handlers, op)
+        for view, name in views[key].items():
+            if view != "full":
+                check_record(name, spec["components"]["schemas"][name])
         observed = op.get("x-prueba-local", {})
         require(set(observed) <= set(op["responses"]), f"{label} contiene estados sin documentar.")
         require(all(type(n) is int and n > 0 for n in observed.values()),
@@ -187,10 +258,11 @@ def verify_api():
         require(any(status.startswith("2") for status in observed),
                 f"{label} sin una respuesta exitosa en la muestra de la edición.")
         observations.update(observed)
-    totals = examples(spec, operations, compact)
+    totals = examples(spec, operations, views)
     print(f"FIR-API · {len(java)} operaciones, {sum(map(len, java.values()))} métodos Java, "
+          f"{len(spec['components']['schemas'])} esquemas, "
           f"{len(used)} RF, ejemplos de {totals['solicitudes']} solicitudes y {totals['respuestas']} respuestas. "
-          f"Muestra registrada de {sum(observations.values())} intercambios.")
+          f"Muestra histórica de {sum(observations.values())} intercambios.")
 
 
 def snake(name):

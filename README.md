@@ -322,7 +322,7 @@ PostGIS is used for polygon geofences and spatial operations. This schema includ
 
 ## API surface
 
-The [OpenAPI contract](docs/oficial/openapi.json) and [FIR-API reference](docs/oficial/FiruApp-API.pdf) cover the 88 HTTP operations in revision [`ae182f1`](https://github.com/danielcontrerasm/firuappbe/tree/ae182f1), including requirement IDs, request bodies, permissions and responses. For subsequent changes, see [authentication](#public-and-authentication) and [search groups](#lost-pet-search-groups), including the optional `Prefer` header and latest chat page. The [earlier API matrix](docs/matriz-trazabilidad-api.md) covers the 87 operations in its original baseline. All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
+The [OpenAPI contract](docs/oficial/openapi.json) and [FIR-API guide](docs/oficial/FiruApp-API.pdf) cover all 88 HTTP operations in the [integrated backend](https://github.com/danielcontrerasm/firuappbe/tree/18b742e), including pet list contexts, compact group views, minimal responses and authentication. The [earlier API matrix](docs/matriz-trazabilidad-api.md) covers the 87 operations in its original baseline. All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
 
 ### Public and authentication
 
@@ -361,11 +361,11 @@ The [OpenAPI contract](docs/oficial/openapi.json) and [FIR-API reference](docs/o
 | `GET` | `/api/pets/walk-distance/week` | Current week by pet ID for the same `page` and `size`, omitting pets without history access |
 | `GET` | `/api/pets/locations` | Latest locations for the current user's pets |
 
-Both list endpoints return the full array by default. Use `GET /api/pets?view=compact` for cards with `id`, `name`, `type`, `race`, `status`, `statusLabel` and `neighborhood`. Pages start at 0 with 50 pets by default and a maximum of 100. Owned and permanently shared pets precede temporary grants, ordered by ID within each group. Admins see all pets by ID. Temporary access without location permission omits geographic information.
+Both list endpoints return the full representation by default. Use `GET /api/pets?view=compact` for cards with `id`, `name`, `type`, `race`, `status`, `statusLabel` and `neighborhood`. Pages start at 0 with 50 pets by default and a maximum of 100. Owned and permanently shared pets precede temporary grants, ordered by ID within each group. Admins see all pets by ID. Temporary access without location permission omits geographic information.
 
 Use `GET /api/pets/locations?view=compact` for map points with `id`, `petId`, `petName`, `latitude`, `longitude`, `timestamp`, `batteryPercent` and `batteryVoltage`. All location views include only owned or permanently shared pets with a fix. The newest timestamp wins, then the highest ID. The basic compact map skips reverse geocoding.
 
-The dashboard and pet directory opt into additional fields with the `context` parameter.
+Clients can request additional fields with `context` and `view=compact`.
 
 | Request | Purpose |
 | --- | --- |
@@ -373,7 +373,7 @@ The dashboard and pet directory opt into additional fields with the `context` pa
 | `GET /api/pets/locations?view=compact&context=dashboard` | Adds address, city and neighborhood to compact GPS points for map labels. |
 | `GET /api/pets?view=compact&context=directory` | Returns manageable pets from the requested page, including age, weight, owner name and creation date. Skips the location query. |
 
-Both pet projections include `imageUrl` (null when absent) and omit tracker identifiers and owner email. Before editing, fetch `GET /api/pets/{id}` to preserve the IMEI and terminal ID on update. The mobile directory reads the basic compact location feed for battery and connectivity.
+Both pet projections include `imageUrl` (null when absent) and omit tracker identifiers and owner email. Before editing, fetch `GET /api/pets/{id}` to preserve the IMEI and terminal ID on update. The directory filters each dashboard page by management permissions. A short or empty directory page can precede another page with results. Use the dashboard page length to decide whether to load the next page. For battery and connectivity, use the basic compact location feed.
 
 Lists use stored address fields first. Successful reverse lookups share a local cache by exact coordinates (2,000 entries, 15 minutes). Once one second has elapsed the list only uses cached or stored addresses. A lookup already in progress may take longer. Configure `geocoding.nominatim.connect-timeout` and `geocoding.nominatim.read-timeout` (defaults 750 ms and 1500 ms). Missing addresses can be retried on refresh. The server logs list timings at DEBUG in `HttpRequestMetricsService` and uses WARN for 5xx or requests taking at least one second.
 

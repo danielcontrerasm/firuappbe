@@ -2,7 +2,7 @@
  size: A4;
  margin: 20mm 17mm 19mm;
  @top-left {content:"FiruApp    /    Ingeniería de software";font: bold 9pt Arial; color:#165483}
- @top-right {content:"1.0-rc.1     ·     Para revisión";font: 9pt Arial; color:#476176}
+ @top-right {content:var(--edicion);font: 9pt Arial; color:#476176}
  @bottom-left {content:var(--documento);font: 8pt Arial;color:#476176}
  @bottom-right {content:counter(page) "    /    " counter(pages);font:bold 8pt Arial;color:#165483}
 }

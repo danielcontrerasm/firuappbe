@@ -99,7 +99,7 @@ def catalog():
     return doc
 
 
-def publish(kind, code, title, subtitle, chapters):
+def publish(kind, code, title, subtitle, chapters, *, edition='1.0-rc.1', date='25 de diciembre de 2026'):
     ids = {node['id'] for doc in chapters for node in [doc, *doc.select('[id]')]}
     links = ''
     for doc in chapters:
@@ -115,7 +115,7 @@ def publish(kind, code, title, subtitle, chapters):
             links += f'<a href="#{quote(h["id"])}">{h.text}</a>'
         links += '</div>'
     cover = f"""<header><strong>FiruApp</strong><small>{code} &nbsp; / &nbsp; INGENIERÍA DE SOFTWARE</small>
-      <h1>{title}</h1><p>{subtitle}</p><aside>Versión 1.0-rc.1 · Para revisión<br>25 de diciembre de 2026<br>Revisión de código {REV}</aside>
+      <h1>{title}</h1><p>{subtitle}</p><aside>Versión {edition} · Para revisión<br>{date}<br>Revisión de código {REV}</aside>
       <svg viewBox="0 0 360 360" fill="none" stroke="#216089" stroke-width="1.3">
       <circle cx="179" cy="180" r="169"/><circle cx="179" cy="180" r="129"/><circle cx="179" cy="180" r="89"/>
       <path d="M10 181H350 M179 10V350"/><path stroke="#4CDDC6" stroke-width="5" stroke-linecap="round"
@@ -123,6 +123,7 @@ def publish(kind, code, title, subtitle, chapters):
       <circle cx="181" cy="179" r="11" fill="#4CDDC6"/><circle cx="34" cy="256" r="7" fill="white"/>
       <circle cx="277" cy="92" r="8" fill="white"/></svg></header>"""
     style = CSS.replace('var(--documento)',f'"{code}    /    FiruApp     ·     {REV}"')
+    style = style.replace('var(--edicion)', f'"{edition}     ·     Para revisión"')
     output = BASE / f'FiruApp-{kind}.pdf'
     with TemporaryDirectory() as tmp:
         page = Path(tmp) / 'index.html'
