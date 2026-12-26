@@ -49,23 +49,39 @@ public class PetListRepository {
             l.city, l.address, l.neighborhood, l.comuna, l.neighborhood_resolved, l.neighborhood_source
             """;
 
-    private static final String PET_DETAILS = """
-            , p.age, p.weight, p.imei, p.terminal_id, p.created_at, p.image_content_type,
-              u.id AS owner_id, u.name AS owner_name, u.email AS owner_email
+    private static final String PROFILE = """
+            , p.age, p.weight, p.image_content_type, p.owner_id, u.name AS owner_name
             """;
 
+    public enum View {
+        CARD(""),
+        DASHBOARD(PROFILE),
+        DIRECTORY(PROFILE + ", p.created_at"),
+        FULL(PROFILE + ", p.created_at, p.imei, p.terminal_id, u.email AS owner_email");
+
+        private final String columns;
+
+        View(String columns) {
+            this.columns = columns;
+        }
+    }
+
     private static final String PETS = """
-            SELECT p.id, p.name, p.type, p.race, p.status, l.latitude, l.longitude, %s %s
+            SELECT p.id, p.name, p.type, p.race, p.status %s %s
             FROM (%s) page
             JOIN pet p ON p.id = page.id
             %s
+            %s
+            ORDER BY page.permanent DESC, page.id
+            """;
+
+    private static final String LATEST_LOCATION = """
             LEFT JOIN LATERAL (
                 SELECT latitude, longitude, city, address, neighborhood, comuna,
                        neighborhood_resolved, neighborhood_source
                 FROM location WHERE page.can_locate AND pet_id = page.id
                 ORDER BY timestamp DESC, id DESC LIMIT 1
             ) l ON true
-            ORDER BY page.permanent DESC, page.id
             """;
 
     private static final String LOCATIONS = """
@@ -115,13 +131,18 @@ public class PetListRepository {
         return queryPage(sql, page).query(Long.class).list();
     }
 
-    public List<PetRow> pets(Page page, boolean compact) {
-        String sql = PETS.formatted(ADDRESS, compact ? "" : PET_DETAILS, page.sql(),
-                compact ? "" : "LEFT JOIN users u ON u.id = p.owner_id");
+    public List<PetRow> pets(Page page, View view) {
+        boolean directory = view == View.DIRECTORY;
+        // The directory shows only manageable pets from the same authorized page.
+        String ownerFilter = page.admin() ? "" : "WHERE p.owner_id = :userId";
+        String sql = PETS.formatted(view.columns, directory ? "" : ", l.latitude, l.longitude, " + ADDRESS,
+                page.sql(), view == View.CARD ? "" : "LEFT JOIN users u ON u.id = p.owner_id",
+                directory ? ownerFilter : LATEST_LOCATION);
         return queryPage(sql, page).query((rs, index) -> new PetRow(
                 rs.getLong("id"), rs.getString("name"), rs.getString("type"), rs.getString("race"),
-                rs.getString("status"), compact ? null : details(rs), rs.getObject("latitude", Double.class),
-                rs.getObject("longitude", Double.class), address(rs))).list();
+                rs.getString("status"), view == View.CARD ? null : details(rs, view),
+                directory ? null : rs.getObject("latitude", Double.class),
+                directory ? null : rs.getObject("longitude", Double.class), directory ? null : address(rs))).list();
     }
 
     public List<MapPoint> points(long userId) {
@@ -150,11 +171,12 @@ public class PetListRepository {
                 rs.getString("neighborhood_source"));
     }
 
-    private static Details details(ResultSet rs) throws SQLException {
-        OffsetDateTime created = rs.getObject("created_at", OffsetDateTime.class);
+    private static Details details(ResultSet rs, View view) throws SQLException {
+        boolean full = view == View.FULL;
+        OffsetDateTime created = view == View.DASHBOARD ? null : rs.getObject("created_at", OffsetDateTime.class);
         return new Details(rs.getObject("age", Integer.class), rs.getObject("weight", Double.class),
-                rs.getString("imei"), rs.getString("terminal_id"), created == null ? null : created.toInstant(),
-                rs.getObject("owner_id", Long.class), rs.getString("owner_name"), rs.getString("owner_email"),
-                rs.getString("image_content_type") != null);
+                full ? rs.getString("imei") : null, full ? rs.getString("terminal_id") : null,
+                created == null ? null : created.toInstant(), rs.getObject("owner_id", Long.class),
+                rs.getString("owner_name"), full ? rs.getString("owner_email") : null, rs.getString("image_content_type") != null);
     }
 }

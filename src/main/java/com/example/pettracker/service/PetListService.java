@@ -1,5 +1,8 @@
 package com.example.pettracker.service;
 
+import com.example.pettracker.dto.DashboardPet;
+import com.example.pettracker.dto.DashboardPoint;
+import com.example.pettracker.dto.DirectoryPet;
 import com.example.pettracker.dto.LocationDTO;
 import com.example.pettracker.dto.MapPoint;
 import com.example.pettracker.dto.PetCard;
@@ -9,11 +12,15 @@ import com.example.pettracker.repository.PetListRepository;
 import com.example.pettracker.repository.PetListRepository.Details;
 import com.example.pettracker.repository.PetListRepository.LocationRow;
 import com.example.pettracker.repository.PetListRepository.Page;
+import com.example.pettracker.repository.PetListRepository.PetRow;
+import com.example.pettracker.repository.PetListRepository.View;
 import com.example.pettracker.service.NeighborhoodLookupService.Address;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiFunction;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
@@ -41,22 +48,51 @@ public class PetListService {
     // Each query runs in one snapshot. Release JDBC resources before any remote lookup.
     public List<PetDto> pets(Authentication authentication, int page, int size) {
         long start = System.nanoTime();
-        return repository.pets(pageFor(authentication, page, size), false).stream().map(row -> {
+        return repository.pets(pageFor(authentication, page, size), View.FULL).stream().map(row -> {
             Details details = row.details();
             Address address = address(row.latitude(), row.longitude(), row.address(), start);
             return new PetDto(row.id(), row.name(), row.type(), row.race(), details.age(), details.weight(),
                     row.status(), label(row.status()), details.imei(), details.terminalId(), details.createdAt(),
-                    details.ownerId(), details.ownerName(), details.ownerEmail(),
-                    details.hasImage() ? "/api/pets/" + row.id() + "/image" : null,
+                    details.ownerId(), details.ownerName(), details.ownerEmail(), imageUrl(row),
                     address.city(), address.district(), address.neighborhood());
         }).toList();
     }
 
     public List<PetCard> cards(Authentication authentication, int page, int size) {
         long start = System.nanoTime();
-        return repository.pets(pageFor(authentication, page, size), true).stream().map(row -> new PetCard(
+        return repository.pets(pageFor(authentication, page, size), View.CARD).stream().map(row -> new PetCard(
                 row.id(), row.name(), row.type(), row.race(), row.status(), label(row.status()),
                 address(row.latitude(), row.longitude(), row.address(), start).neighborhood())).toList();
+    }
+
+    public List<DashboardPet> dashboard(Authentication authentication, int page, int size) {
+        long start = System.nanoTime();
+        Page request = pageFor(authentication, page, size);
+        return repository.pets(request, View.DASHBOARD).stream().map(row -> {
+            Details details = row.details();
+            Address address = address(row.latitude(), row.longitude(), row.address(), start);
+            return new DashboardPet(row.id(), row.name(), row.type(), row.race(), row.status(),
+                    details.age(), details.weight(), details.ownerName(), canManage(request, details),
+                    address.city(), address.neighborhood(), imageUrl(row));
+        }).toList();
+    }
+
+    public List<DirectoryPet> directory(Authentication authentication, int page, int size) {
+        Page request = pageFor(authentication, page, size);
+        return repository.pets(request, View.DIRECTORY).stream().map(row -> {
+            Details details = row.details();
+            return new DirectoryPet(row.id(), row.name(), row.type(), row.race(), row.status(),
+                    details.age(), details.weight(), details.ownerName(), canManage(request, details),
+                    details.createdAt(), imageUrl(row));
+        }).toList();
+    }
+
+    private static boolean canManage(Page request, Details details) {
+        return request.admin() || Objects.equals(request.userId(), details.ownerId());
+    }
+
+    private static String imageUrl(PetRow row) {
+        return row.details().hasImage() ? "/api/pets/" + row.id() + "/image" : null;
     }
 
     @Transactional(readOnly = true)
@@ -80,15 +116,25 @@ public class PetListService {
     }
 
     public List<LocationDTO> locations(Authentication authentication) {
+        return locations(authentication, (point, address) -> new LocationDTO(point.id(), point.petId(),
+                point.latitude(), point.longitude(), point.batteryPercent(), point.batteryVoltage(),
+                point.petName(), point.timestamp(), address.city(), address.displayName(), address.neighborhood(),
+                address.district(), address.resolved(), address.source()));
+    }
+
+    public List<DashboardPoint> dashboardPoints(Authentication authentication) {
+        return locations(authentication, (point, address) -> new DashboardPoint(point.id(), point.petId(),
+                point.latitude(), point.longitude(), point.batteryPercent(), point.batteryVoltage(),
+                point.petName(), point.timestamp(), address.displayName(), address.city(), address.neighborhood()));
+    }
+
+    private <T> List<T> locations(Authentication authentication, BiFunction<MapPoint, Address, T> mapper) {
         long start = System.nanoTime();
         List<LocationRow> rows = repository.locations(currentUser.require(authentication).getId());
         return rows.stream().map(row -> {
             MapPoint point = row.point();
             Address address = address(point.latitude(), point.longitude(), row.address(), start);
-            return new LocationDTO(point.id(), point.petId(), point.latitude(), point.longitude(),
-                    point.batteryPercent(), point.batteryVoltage(), point.petName(), point.timestamp(),
-                    address.city(), address.displayName(), address.neighborhood(), address.district(),
-                    address.resolved(), address.source());
+            return mapper.apply(point, address);
         }).toList();
     }
 
