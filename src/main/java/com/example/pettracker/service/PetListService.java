@@ -1,5 +1,6 @@
 package com.example.pettracker.service;
 
+import com.example.pettracker.dto.DashboardGeofence;
 import com.example.pettracker.dto.DashboardPet;
 import com.example.pettracker.dto.DashboardPoint;
 import com.example.pettracker.dto.DirectoryPet;
@@ -28,6 +29,7 @@ import org.springframework.util.StringUtils;
 
 @Service
 public class PetListService {
+    public static final int DEFAULT_PAGE_SIZE = 50;
     private static final int MAX_PAGE_SIZE = 100;
     private static final long LOOKUP_BUDGET_NANOS = Duration.ofSeconds(1).toNanos();
     private final CurrentUserService currentUser;
@@ -126,6 +128,10 @@ public class PetListService {
         return locations(authentication, (point, address) -> new DashboardPoint(point.id(), point.petId(),
                 point.latitude(), point.longitude(), point.batteryPercent(), point.batteryVoltage(),
                 point.petName(), point.timestamp(), address.displayName(), address.city(), address.neighborhood()));
+    }
+
+    public List<DashboardGeofence> dashboardGeofences(Authentication authentication) {
+        return repository.dashboardGeofences(pageFor(authentication, 0, DEFAULT_PAGE_SIZE));
     }
 
     private <T> List<T> locations(Authentication authentication, BiFunction<MapPoint, Address, T> mapper) {

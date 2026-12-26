@@ -1,6 +1,8 @@
 package com.example.pettracker.repository;
 
+import com.example.pettracker.dto.DashboardGeofence;
 import com.example.pettracker.dto.MapPoint;
+import com.example.pettracker.mapper.GeofenceMapper;
 import com.example.pettracker.service.NeighborhoodLookupService.Address;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -9,6 +11,9 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import org.locationtech.jts.geom.Polygon;
+import org.locationtech.jts.io.ParseException;
+import org.locationtech.jts.io.WKBReader;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -97,6 +102,29 @@ public class PetListRepository {
             ORDER BY p.id
             """;
 
+    // Permanent pets precede temporary grants. A temporary grant alone is never
+    // enough to load a zone, so it cannot affect the eligible first-page IDs.
+    private static final String MANAGED_PAGE = """
+            SELECT p.id FROM (SELECT id FROM permanent ORDER BY id LIMIT :size OFFSET :offset) page
+            JOIN pet p ON p.id = page.id WHERE p.owner_id = :userId
+            """;
+
+    // The map can also show owned and permanently shared GPS fixes beyond page one.
+    // UNION removes duplicates before we load any geometry.
+    private static final String DASHBOARD_GEOFENCES = """
+            WITH permanent AS (%s), managed AS (%s), eligible AS (
+                SELECT id FROM managed
+                UNION
+                SELECT p.id FROM permanent p
+                JOIN LATERAL (SELECT 1 FROM location WHERE pet_id = p.id LIMIT 1) fix ON true
+            )
+            SELECT g.id, g.pet_id, g.type, g.center_lat, g.center_lng, g.radius_meters,
+                   ST_AsBinary(g.polygon) AS polygon
+            FROM eligible e JOIN geofence g ON g.pet_id = e.id
+            WHERE g.enabled
+            ORDER BY g.pet_id, g.id
+            """;
+
     private final JdbcClient jdbc;
 
     public PetListRepository(JdbcClient jdbc) {
@@ -148,6 +176,25 @@ public class PetListRepository {
     public List<MapPoint> points(long userId) {
         return jdbc.sql(LOCATIONS.formatted("", PERMANENT, "")).param("userId", userId)
                 .query((rs, index) -> point(rs)).list();
+    }
+
+    public List<DashboardGeofence> dashboardGeofences(Page page) {
+        String managed = page.admin() ? ADMIN_PAGE : MANAGED_PAGE;
+        var query = jdbc.sql(DASHBOARD_GEOFENCES.formatted(PERMANENT, managed))
+                .param("userId", page.userId()).param("size", page.size()).param("offset", page.offset());
+        // WKB preserves coordinate precision. A reader belongs to one request.
+        WKBReader reader = new WKBReader();
+        return query.query((rs, index) -> {
+            byte[] bytes = rs.getBytes("polygon");
+            try {
+                return new DashboardGeofence(rs.getLong("id"), rs.getLong("pet_id"), rs.getString("type"),
+                        rs.getObject("center_lat", Double.class), rs.getObject("center_lng", Double.class),
+                        rs.getObject("radius_meters", Double.class),
+                        bytes == null ? null : GeofenceMapper.polygonToCoordinates((Polygon) reader.read(bytes)));
+            } catch (ParseException ex) {
+                throw new SQLException("Invalid geofence polygon", ex);
+            }
+        }).list();
     }
 
     public List<LocationRow> locations(long userId) {

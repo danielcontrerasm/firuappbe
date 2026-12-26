@@ -412,12 +412,15 @@ Live routes require location permission to show points. Without it, an authorize
 | `DELETE` | `/api/alerts/{id}` | Dismiss an alert |
 | `POST` | `/api/geofences/circle/{petId}` | Create a circular geofence |
 | `POST` | `/api/geofences/polygon/{petId}` | Create a polygon geofence |
+| `GET` | `/api/geofences/dashboard` | Load active map zones in one request, ordered by pet ID and zone ID |
 | `GET` | `/api/geofences/{petId}` | List all zones by ID, including disabled ones |
 | `PUT` | `/api/geofences/{petId}/{geofenceId}/enabled` | Enable or disable one zone with `{"enabled":true}` or `{"enabled":false}` |
 | `DELETE` | `/api/geofences/{petId}/{geofenceId}` | Delete one zone |
 | `DELETE` | `/api/geofences/{petId}` | Delete all zones for the pet |
 
-Anyone with pet access can list the zones. Only the owner or an admin can change them. The PUT returns the updated zone, including `enabled`. A missing or null flag returns `400`, and a zone ID that does not belong to the pet returns `404`.
+Clients can request `GET /api/geofences/dashboard` alongside the pet and GPS lists. It returns enabled zones for manageable pets on the first dashboard page (50 pets) and pets from the caller's permanent GPS feed, including those beyond that page. Temporary access alone grants no zones on this endpoint. Each result has `id`, `petId`, `type` and either the circle center and radius or a closed polygon ring of `[longitude, latitude]` pairs. Join these shapes to visible pets by `petId`.
+
+Anyone with pet access can list a single pet's zones. Only the owner or an admin can change them. The PUT returns the updated zone, including `enabled`. A missing or null flag returns `400`, and a zone ID that does not belong to the pet returns `404`.
 
 ### Lost-pet search groups
 

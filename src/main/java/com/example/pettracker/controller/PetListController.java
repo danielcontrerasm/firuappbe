@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/pets")
 public class PetListController {
+    private static final String DEFAULT_SIZE = "" + PetListService.DEFAULT_PAGE_SIZE;
     private final PetListService lists;
 
     public PetListController(PetListService lists) {
@@ -33,28 +34,28 @@ public class PetListController {
     @GetMapping(params = "!view")
     public List<PetDto> pets(Authentication authentication,
                              @RequestParam(defaultValue = "0") int page,
-                             @RequestParam(defaultValue = "50") int size) {
+                             @RequestParam(defaultValue = DEFAULT_SIZE) int size) {
         return lists.pets(authentication, page, size);
     }
 
     @GetMapping(params = "view=compact")
     public List<PetCard> cards(Authentication authentication,
                                @RequestParam(defaultValue = "0") int page,
-                               @RequestParam(defaultValue = "50") int size) {
+                               @RequestParam(defaultValue = DEFAULT_SIZE) int size) {
         return lists.cards(authentication, page, size);
     }
 
     @GetMapping(params = {"view=compact", "context=dashboard"})
     public List<DashboardPet> dashboard(Authentication authentication,
                                         @RequestParam(defaultValue = "0") int page,
-                                        @RequestParam(defaultValue = "50") int size) {
+                                        @RequestParam(defaultValue = DEFAULT_SIZE) int size) {
         return lists.dashboard(authentication, page, size);
     }
 
     @GetMapping(params = {"view=compact", "context=directory"})
     public List<DirectoryPet> directory(Authentication authentication,
                                         @RequestParam(defaultValue = "0") int page,
-                                        @RequestParam(defaultValue = "50") int size) {
+                                        @RequestParam(defaultValue = DEFAULT_SIZE) int size) {
         return lists.directory(authentication, page, size);
     }
 
@@ -76,7 +77,7 @@ public class PetListController {
     @GetMapping("/walk-distance/week")
     public Map<Long, List<PetWalkDistanceDayDto>> weeklyDistances(
             Authentication authentication, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "50") int size) {
+            @RequestParam(defaultValue = DEFAULT_SIZE) int size) {
         return lists.weeklyDistances(authentication, page, size);
     }
 

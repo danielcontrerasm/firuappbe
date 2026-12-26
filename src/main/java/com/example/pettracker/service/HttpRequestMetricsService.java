@@ -29,6 +29,7 @@ public class HttpRequestMetricsService extends OncePerRequestFilter {
             FilterChain filterChain) throws ServletException, IOException {
         boolean list = "GET".equals(request.getMethod()) && ("/api/pets".equals(request.getRequestURI())
                 || "/api/pets/locations".equals(request.getRequestURI())
+                || "/api/geofences/dashboard".equals(request.getRequestURI())
                 || "/api/pets/walk-distance/week".equals(request.getRequestURI()));
         long start = list ? System.nanoTime() : 0;
         totalRequests.incrementAndGet();

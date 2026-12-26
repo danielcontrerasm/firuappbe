@@ -26,7 +26,7 @@ public class GeofenceMapper {
         );
     }
 
-    private static List<List<Double>> polygonToCoordinates(Polygon polygon) {
+    public static List<List<Double>> polygonToCoordinates(Polygon polygon) {
         if (polygon == null) {
             return null;
         }
