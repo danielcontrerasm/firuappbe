@@ -13,6 +13,7 @@ module.loader.exec_module(contracts)
 GROUPS = "/api/search-groups"
 GROUP = GROUPS + "/{searchGroupId}"
 PETS = "/api/pets"
+ZONES = "/api/geofences/dashboard"
 
 
 class ContractTest(unittest.TestCase):
@@ -47,6 +48,43 @@ class ContractTest(unittest.TestCase):
         op["responses"]["200"]["content"][contracts.JSON]["schema"]["anyOf"].pop()
         with self.assertRaisesRegex(ValueError, "lista por cada vista"):
             self.check(GROUPS, op)
+
+    def test_shared_page_size_must_match_java(self):
+        op = self.operation(PETS)
+        self.check(PETS, op)
+        size = next(p for p in op["parameters"] if p["name"] == "size")
+        size["schema"]["default"] += 1
+        with self.assertRaisesRegex(ValueError, "size"):
+            self.check(PETS, op)
+
+    def test_dashboard_record_matches_both_shapes_and_nested_coordinates(self):
+        schema = deepcopy(self.spec["components"]["schemas"]["DashboardGeofence"])
+        contracts.check_record("DashboardGeofence", schema)
+        polygon = next(v for v in schema["oneOf"] if "coordinates" in v["properties"])
+        polygon["properties"]["coordinates"]["items"] = {"type": "number", "format": "double"}
+        with self.assertRaisesRegex(ValueError, "coordinates"):
+            contracts.check_record("DashboardGeofence", schema)
+
+    def test_dashboard_accepts_only_complete_unmixed_shapes(self):
+        response = self.operation(ZONES)["responses"]["200"]["content"][contracts.JSON]
+        validate = contracts.OAS30ReadValidator(self.spec).evolve(schema=response["schema"])
+        circle, polygon = response["examples"]["zonas"]["value"]
+        validate.validate([circle, polygon])
+        validate.validate([])
+        invalid = [
+            {k: v for k, v in circle.items() if k != "centerLat"},
+            {**circle, "radiusMeters": 0},
+            {**circle, "coordinates": None},
+            {**circle, "type": "POLYGON"},
+            {**circle, "enabled": True},
+            {**polygon, "petName": "Luna"},
+            {**polygon, "centerLng": 0},
+            {**polygon, "coordinates": [[1, 2, 3]] * 4},
+            {**polygon, "coordinates": [[1, 2]] * 3},
+        ]
+        for item in invalid:
+            with self.subTest(item=item):
+                self.assertFalse(validate.is_valid([item]))
 
     def test_prefer_is_an_optional_header_for_both_content_types(self):
         op = self.operation(GROUPS, "POST")

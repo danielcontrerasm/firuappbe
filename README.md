@@ -322,7 +322,7 @@ PostGIS is used for polygon geofences and spatial operations. This schema includ
 
 ## API surface
 
-The [OpenAPI contract](docs/oficial/openapi.json) and [FIR-API guide](docs/oficial/FiruApp-API.pdf) cover all 88 HTTP operations in the [integrated backend](https://github.com/danielcontrerasm/firuappbe/tree/18b742e), including pet list contexts, compact group views, minimal responses and authentication. The [earlier API matrix](docs/matriz-trazabilidad-api.md) covers the 87 operations in its original baseline. All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
+The [OpenAPI contract](docs/oficial/openapi.json) and [FIR-API guide](docs/oficial/FiruApp-API.pdf) cover all 89 HTTP operations in the [integrated backend](https://github.com/danielcontrerasm/firuappbe/tree/47da9b7), including dashboard geofences, pet list contexts, compact group views, minimal responses and authentication. The [earlier API matrix](docs/matriz-trazabilidad-api.md) covers the 87 operations in its original baseline. All routes below are relative to the application origin. Protected routes require a JWT bearer token unless noted otherwise.
 
 ### Public and authentication
 
@@ -418,9 +418,14 @@ Live routes require location permission to show points. Without it, an authorize
 | `DELETE` | `/api/geofences/{petId}/{geofenceId}` | Delete one zone |
 | `DELETE` | `/api/geofences/{petId}` | Delete all zones for the pet |
 
-Clients can request `GET /api/geofences/dashboard` alongside the pet and GPS lists. It returns enabled zones for manageable pets on the first dashboard page (50 pets) and pets from the caller's permanent GPS feed, including those beyond that page. Temporary access alone grants no zones on this endpoint. Each result has `id`, `petId`, `type` and either the circle center and radius or a closed polygon ring of `[longitude, latitude]` pairs. Join these shapes to visible pets by `petId`.
+Request `GET /api/geofences/dashboard` with a bearer token alongside the pet and GPS lists. It takes no parameters and returns enabled zones once per zone, ordered by `petId` then `id`. It combines two sets of pets.
 
-Anyone with pet access can list a single pet's zones. Only the owner or an admin can change them. The PUT returns the updated zone, including `enabled`. A missing or null flag returns `400`, and a zone ID that does not belong to the pet returns `404`.
+- Manageable pets from the first dashboard page, even without a location. The server selects 50 pets before filtering for ownership. Admins can manage the entire first page.
+- Owned or permanently shared pets with a recorded location, including those beyond the first page. This rule also applies to admins. Temporary access alone is insufficient, even with location permission.
+
+Join each `DashboardGeofence` by `petId`. A `CIRCLE` has `centerLat`, `centerLng` and `radiusMeters`. A `POLYGON` has a closed ring of `[longitude, latitude]` pairs in `coordinates`. To create a polygon, submit `[latitude, longitude]` pairs without the closing vertex. A data access failure returns HTTP 500 with `{"error":"Unable to load pet data"}`. A successful request with no matching zones returns `[]`.
+
+Use `GET /api/geofences/{petId}` for all zones of one pet, including disabled zones. Any account with access to that pet, including a current temporary grant, can read them without a GPS fix. Only the owner or an admin can change them. The PUT returns the updated zone, including `enabled`. A missing or null flag returns `400`, and a zone ID that does not belong to the pet returns `404`.
 
 ### Lost-pet search groups
 

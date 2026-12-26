@@ -46,12 +46,26 @@ def compare(label, expected, actual):
     require(not missing and not extra, f"{label}. Faltan {sorted(missing)}. Sobran {sorted(extra)}.")
 
 
+def page_defaults(source):
+    """Resuelve enteros locales y alias de constantes importadas, sin ejecutar Java."""
+    constants = dict(re.findall(r"static final int (\w+)\s*=\s*(\d+)", source))
+    for alias, owner, field in re.findall(
+            r'static final String (\w+)\s*=\s*""\s*\+\s*(\w+)\.(\w+)\s*;', source):
+        package = re.search(rf"import com\.example\.pettracker\.([\w.]+)\.{owner};", source)
+        require(package, f"No se encontró la importación de {owner}.")
+        path = JAVA.joinpath(*package[1].split("."), owner + ".java")
+        value = re.search(rf"static final int {field}\s*=\s*(\d+)\s*;", path.read_text(encoding="utf-8"))
+        require(value, f"No se pudo resolver {owner}.{field}.")
+        constants[alias] = value[1]
+    return constants
+
+
 def routes():
     found = defaultdict(list)
     for file in sorted((JAVA / "controller").glob("*Controller.java")):
         source = file.read_text(encoding="utf-8")
         prefix = re.search(r'@RequestMapping\("([^"]*)"', source)
-        constants = dict(re.findall(r"static final int (\w+)\s*=\s*(\d+)", source))
+        constants = page_defaults(source)
         matches = METHOD.findall(source)
         require(len(matches) == len(re.findall(r"@(?:Get|Post|Put|Delete|Patch)Mapping\b", source)),
                 f"{file.name} contiene una firma HTTP sin interpretar.")
@@ -59,7 +73,8 @@ def routes():
             path = re.match(r'\s*(?:(?:path|value)\s*=\s*)?"([^"]*)"', mapping)
             url = (prefix[1] if prefix else "") + (path[1] if path else "")
             for key, value in constants.items():
-                args = re.sub(r'""\s*\+\s*' + key + r'\b', f'"{value}"', args)
+                args = re.sub(r'defaultValue\s*=\s*(?:""\s*\+\s*)?' + key + r'(?=\s*[,)])',
+                              f'defaultValue = "{value}"', args)
             params = PARAM.findall(args)
             require(len(params) == len(re.findall(r"@(?:PathVariable|Request\w+)\b", args)),
                     f"Parámetro sin interpretar en {file.stem}.{name}.")
@@ -93,20 +108,26 @@ def list_views(label, handlers):
 
 
 def check_record(name, schema):
-    """Las proyecciones compactas son records planos. Verificar incluso los campos anulables."""
+    """Contrasta los campos del record con los de todas sus representaciones."""
     source = (JAVA / "dto" / f"{name}.java").read_text(encoding="utf-8")
     record = re.search(rf"\brecord\s+{name}\s*\(([^)]*)\)", source)
     require(record, f"{name} debe ser un record.")
     fields = {}
     for part in record[1].split(","):
         java_type, field = part.split()
-        fields[field] = TYPES[java_type]
-    compare(f"{name} campos", fields, schema["properties"])
-    compare(f"{name} campos obligatorios", fields, schema.get("required", []))
-    for field, definition in fields.items():
-        prop = schema["properties"][field]
-        require((prop["type"], prop.get("format")) == definition,
-                f"{name}.{field} debe tener tipo y formato {definition}.")
+        fields[field] = java_type
+    variants = schema.get("oneOf", [schema])
+    compare(f"{name} campos", fields, [key for variant in variants for key in variant["properties"]])
+    for variant in variants:
+        props = variant["properties"]
+        compare(f"{name} campos obligatorios", props, variant.get("required", []))
+        for field, prop in props.items():
+            kind = fields[field]
+            while kind.startswith("List<") and kind.endswith(">"):
+                require(prop["type"] == "array", f"{name}.{field} debe ser una lista.")
+                kind, prop = kind[5:-1], prop["items"]
+            require((prop["type"], prop.get("format")) == TYPES[kind],
+                    f"{name}.{field} debe tener tipo y formato {TYPES[kind]}.")
 
 
 def check_prefer(label, handlers, responses):
@@ -251,18 +272,26 @@ def verify_api():
         for view, name in views[key].items():
             if view != "full":
                 check_record(name, spec["components"]["schemas"][name])
+        if key == ("GET", "/api/geofences/dashboard"):
+            require(handlers[0].result == "List<DashboardGeofence>", f"{label} cambió el retorno Java.")
+            output = op["responses"]["200"]["content"][JSON]["schema"]
+            require(output["type"] == "array" and
+                    output["items"]["$ref"] == "#/components/schemas/DashboardGeofence",
+                    f"{label} debe devolver una lista de DashboardGeofence.")
+            check_record("DashboardGeofence", spec["components"]["schemas"]["DashboardGeofence"])
         observed = op.get("x-prueba-local", {})
         require(set(observed) <= set(op["responses"]), f"{label} contiene estados sin documentar.")
         require(all(type(n) is int and n > 0 for n in observed.values()),
                 f"{label} contiene recuentos de prueba inválidos.")
         require(any(status.startswith("2") for status in observed),
                 f"{label} sin una respuesta exitosa en la muestra de la edición.")
-        observations.update(observed)
+        revision = op.get("x-revision-prueba-local", spec["info"]["x-revision-prueba-local"])
+        observations[revision] += sum(observed.values())
     totals = examples(spec, operations, views)
     print(f"FIR-API · {len(java)} operaciones, {sum(map(len, java.values()))} métodos Java, "
           f"{len(spec['components']['schemas'])} esquemas, "
           f"{len(used)} RF, ejemplos de {totals['solicitudes']} solicitudes y {totals['respuestas']} respuestas. "
-          f"Muestra histórica de {sum(observations.values())} intercambios.")
+          "Intercambios por revisión " + ", ".join(f"{rev} ({n})" for rev, n in observations.items()) + ".")
 
 
 def snake(name):

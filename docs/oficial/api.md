@@ -1,10 +1,10 @@
 # Guía de integración de FiruApp
 
-**FIR-API · 1.0-rc.2 · 26 de diciembre de 2026 · Para revisión**
+**FIR-API · 1.0-rc.3 · 26 de diciembre de 2026 · Para revisión**
 
-La revisión `18b742e` ofrece **88 operaciones HTTP en 71 rutas**. Los 14 [controladores](../../src/main/java/com/example/pettracker/controller/) implementan 99 métodos Java. Cuatro operaciones eligen el método según el tipo de cuerpo y otras cuatro según los parámetros de consulta. Se excluyen los recursos estáticos, las peticiones técnicas `OPTIONS` y la negociación de SockJS. El servidor TCP de los collares tiene un protocolo independiente.
+La revisión `47da9b7` ofrece **89 operaciones HTTP en 72 rutas**. Los 15 [controladores](../../src/main/java/com/example/pettracker/controller/) implementan 100 métodos Java. Cuatro operaciones eligen el método según el tipo de cuerpo y otras cuatro según los parámetros de consulta. Se excluyen los recursos estáticos, las peticiones técnicas `OPTIONS` y la negociación de SockJS. El servidor TCP de los collares tiene un protocolo independiente.
 
-El [contrato OpenAPI](openapi.json) sigue [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html). Incluye seguridad, parámetros, cuerpos y resultados por operación. El PDF incorpora la referencia de operaciones y los 69 esquemas. Los ejemplos ilustran el contrato actual. Los 142 intercambios de la sección 9 corresponden a la revisión anterior `ae182f1`. [FIR-DB](base-datos.md) describe la persistencia de esa revisión.
+El [contrato OpenAPI](openapi.json) sigue [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html). Incluye seguridad, parámetros, cuerpos y resultados por operación. El PDF incorpora la referencia de operaciones y los 70 esquemas. Los ejemplos ilustran el contrato actual. La sección 9 distingue los resultados por revisión, incluidos los 23 intercambios de `18b742e` y los 142 de `ae182f1`. [FIR-DB](base-datos.md) describe la persistencia de `ae182f1`.
 
 ## 1. Primera integración
 
@@ -161,11 +161,35 @@ Para editar, enviar PUT al recurso correspondiente. [PetMapper](../../src/main/j
 
 ## 4. Zonas, alertas y avisos en tiempo real
 
-Las zonas se definen por mascota. Un círculo recibe `centerLat`, `centerLng` y `radiusMeters` positivo. Un polígono recibe al menos tres pares en orden **latitud, longitud**. [GeofencingService](../../src/main/java/com/example/pettracker/service/GeofencingService.java) los transforma a X e Y y añade el primer vértice al final. La respuesta entrega **longitud, latitud** con el anillo cerrado. Para editar a partir de lo leído, retirar el cierre y permutar los ejes antes de construir una nueva entrada.
+### Zonas activas del panel
+
+Enviar `GET /api/geofences/dashboard` con JWT y sin parámetros. Se puede consultar en paralelo con las mascotas y sus últimas posiciones. El [controlador del panel](../../src/main/java/com/example/pettracker/controller/DashboardGeofenceController.java) devuelve las zonas habilitadas de dos conjuntos de mascotas.
+
+1. **Primera página.** Se toman las primeras 50 mascotas del panel antes de filtrar las que gestiona el usuario. Se incluyen las propias, aunque carezcan de posición. Para ADMIN se incluye toda esa primera página.
+2. **Mapa de posiciones.** Se añaden las mascotas propias y compartidas permanentemente con al menos una ubicación registrada, incluso fuera de esa página. Para ADMIN rige la misma condición fuera de la primera página. Un permiso temporal por sí solo queda excluido, aunque permita ver la ubicación.
+
+Cada zona aparece una vez, en orden ascendente de `petId` y luego de `id`. Asociar cada `DashboardGeofence` a la mascota por `petId`. Se omiten el nombre, el indicador `enabled` y los campos ajenos a cada figura. Un 200 con `[]` indica que no hay zonas visibles habilitadas. Un fallo de acceso a datos devuelve 500 con `{"error":"Unable to load pet data"}`.
 
 ```json
-{"coordinates":[[4.650,-74.090],[4.651,-74.080],[4.647,-74.081]]}
+[
+  {"id":7,"petId":44,"type":"CIRCLE",
+   "centerLat":6.2,"centerLng":-75.6,"radiusMeters":125},
+  {"id":8,"petId":44,"type":"POLYGON",
+   "coordinates":[[-75.6,6.2],[-75.5,6.2],[-75.6,6.3],[-75.6,6.2]]}
+]
 ```
+
+### Consultar y gestionar una mascota
+
+`GET /api/geofences/{petId}` devuelve todas las zonas de esa mascota por ID ascendente, incluidas las deshabilitadas. Cada `GeofenceResponseDto` incluye `petName` y `enabled`. Basta el acceso general a la mascota, incluso mediante una concesión temporal vigente. Esta lectura no exige una posición registrada ni un permiso específico de ubicación. Solo el dueño o ADMIN puede crear, activar, desactivar o eliminar zonas.
+
+Un círculo recibe `centerLat`, `centerLng` y `radiusMeters` positivo. Al crear un polígono, enviar al menos tres pares en orden **latitud, longitud**. [GeofencingService](../../src/main/java/com/example/pettracker/service/GeofencingService.java) invierte los ejes y cierra el anillo. Ambas consultas devuelven pares **longitud, latitud**. Para crear el polígono anterior, enviar a `POST /api/geofences/polygon/44` los vértices sin repetir el primero.
+
+```json
+{"coordinates":[[6.2,-75.6],[6.2,-75.5],[6.3,-75.6]]}
+```
+
+### Alertas y avisos
 
 ![Secuencia de evaluación, aviso al dueño y recuperación desde la bandeja](figuras/23-entrega.svg)
 
@@ -296,7 +320,7 @@ En grupos y chat, un desplazamiento `page × size` efectivo superior a 2 147 483
 | 409 | Conflicto de estado o integridad. Comprobar si ya existe la cuenta, si se cerró el grupo o si se resolvió el reingreso. |
 | 410 | Invitación conocida, inactiva o vencida. Solicitar una nueva al dueño si procede. |
 | 413, 415 | Comprobar límites de carga, tipo del cuerpo, tipo de la parte JSON y separador del formulario. |
-| 500 | [PetListController](../../src/main/java/com/example/pettracker/controller/PetListController.java) traduce fallos de acceso a datos en `Unable to load pet data`. Conservar el error como tal y evitar mostrar una lista vacía por defecto. |
+| 500 | Los listados de [mascotas](../../src/main/java/com/example/pettracker/controller/PetListController.java) y de zonas del panel traducen fallos de acceso a datos en `Unable to load pet data`. Conservar el error como tal y evitar mostrar una lista vacía por defecto. |
 
 El contrato enumera respuestas relevantes de la aplicación. Proxies y transporte pueden añadir fallos de conexión, tiempo de espera y otros códigos. La ausencia de una variante en la muestra local no implica que sea imposible.
 
@@ -312,11 +336,23 @@ El contrato enumera respuestas relevantes de la aplicación. Proxies y transport
 
 ## 9. Evidencia y mantenimiento
 
-**Contrato de `18b742e`.** El inventario de anotaciones Java identifica 99 métodos para 88 operaciones en 71 rutas. Las variantes de cuerpo, vista y contexto comparten operación. Los ejemplos del contrato describen los formatos de esta edición. Su validación estática comprueba la forma de los datos.
+### Verificación de la revisión 47da9b7
 
-**Verificación del 26 de diciembre de 2026.** Pasaron 270 pruebas Java, 30 de JavaScript y 7 del verificador. En localhost se contrastaron otras 23 respuestas HTTP con OpenAPI sobre el JAR y una base PostGIS aislada. Se usó una cuenta sintética con verificación activada en la base de ensayo y sin entrega de correo externo.
+El inventario de anotaciones Java identifica 100 métodos para 89 operaciones en 72 rutas. El contrato contiene 70 esquemas, incluido `DashboardGeofence`. Las variantes de cuerpo, vista y contexto comparten operación. Los ejemplos del contrato describen los formatos de esta edición. Su validación estática comprueba la forma de los datos.
 
-| Recorrido | Comprobaciones en esta edición |
+El 26 de diciembre de 2026 pasaron 275 pruebas Java, 30 de JavaScript y 10 del verificador de contratos. Se ejecutó el JAR en localhost con PostgreSQL y PostGIS aislados, sin entregar correo externo. Se comprobaron 37 respuestas HTTP frente a OpenAPI, incluidas 14 de geocercas. Las demás cubrieron autenticación, mascotas, grupos y chat.
+
+- **Panel.** Las siete consultas devolvieron seis respuestas 200 y un 403 sin sesión. Se verificaron listas vacías, orden, exclusión de zonas desactivadas y ausencia de duplicados después de registrar una posición.
+- **Gestión.** Se crearon un círculo y un polígono. Se desactivó el círculo y se comprobó que seguía visible en la consulta individual. Tras reactivarlo, se eliminó el polígono y luego el resto de las zonas. El anillo devuelto coincidió con los vértices enviados tras invertir los ejes y cerrar el recorrido.
+- **Carga de la respuesta.** Con ambas zonas activas, el panel devolvió 204 bytes de JSON y la consulta individual 342 bytes para la misma mascota. La diferencia depende de los nombres, identificadores y geometrías de la muestra.
+
+El campo `x-revision-prueba-local` identifica la revisión de cada recuento publicado en `x-prueba-local`. La operación del panel registra sus siete respuestas. Las operaciones anteriores conservan la muestra de `ae182f1` indicada en `info`.
+
+### Verificaciones anteriores
+
+**Revisión `18b742e` del 26 de diciembre de 2026.** Pasaron 270 pruebas Java, 30 de JavaScript y 7 del verificador. En localhost se contrastaron 23 respuestas HTTP de `18b742e` con OpenAPI sobre el JAR y una base PostGIS aislada. Se usó una cuenta sintética con verificación activada en la base de ensayo y sin entrega de correo externo.
+
+| Recorrido | Comprobaciones en `18b742e` |
 | --- | --- |
 | Autenticación | Registro, correo duplicado, credenciales incorrectas, verificación pendiente, reenvío y acceso. |
 | Mascotas | Creación, alta de ubicación, tres vistas compactas de mascotas y dos de posiciones. |
@@ -340,4 +376,4 @@ El contrato enumera respuestas relevantes de la aplicación. Proxies y transport
 3. Importar el contrato, preparar cuentas de dueño, miembro, paseador y ADMIN, y usar los ID devueltos. Recorrer la aceptación de invitaciones, pérdida y recuperación de acceso, avisos, grupos y reservas. Comprobar los estados después de cada escritura, los reintentos concurrentes, las respuestas con y sin `Prefer`, y cada combinación documentada de vista y contexto.
 4. Registrar revisión y recuentos nuevos antes de reemplazar `x-prueba-local`. Conservar `operationId` si la operación sigue siendo compatible. Revisar los cambios de campos, permisos, orden y códigos con los consumidores y regenerar el PDF desde la misma fuente.
 
-Quedan pendientes la autorización de suscripciones por destinatario, la exposición de coordenadas por la ruta de barrio para cuentas sin permiso de ubicación, los datos de contacto en el directorio público y la política de planes en registro. La muestra histórica cubre los éxitos de cada operación y una selección de fallos. La entrega externa, el tráfico real, la coordinación entre réplicas y la compatibilidad de todos los clientes requieren pruebas específicas.
+Quedan pendientes la autorización de suscripciones por destinatario, la exposición de coordenadas por la ruta de barrio para cuentas sin permiso de ubicación, los datos de contacto en el directorio público y la política de planes en registro. La muestra de `ae182f1` cubre los éxitos de las 88 operaciones de esa revisión y una selección de fallos. La entrega externa, el tráfico real, la coordinación entre réplicas y la compatibilidad de todos los clientes requieren pruebas específicas.

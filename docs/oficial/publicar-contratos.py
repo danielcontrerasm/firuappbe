@@ -116,6 +116,8 @@ def operation(path, method, op):
     output = ' · '.join('/'.join(codes) + ' ' + text for text, codes in outputs.items())
     errors = ', '.join(k for k in op['responses'] if k not in ok)
     observed = ', '.join(sorted(op['x-prueba-local']))
+    if 'x-revision-prueba-local' in op:
+        observed += ' (' + escape(op['x-revision-prueba-local']) + ')'
     detail = escape(op['description'].removeprefix('Acceso requerido — '))
     controller = op['x-controlador']
     source = publicar.GITHUB + f'blob/{publicar.REV}/src/main/java/com/example/pettracker/controller/{controller}.java'
@@ -133,7 +135,7 @@ def operation(path, method, op):
 def operations(spec):
     doc = html("""<main id="operaciones"><h1>Referencia de operaciones HTTP</h1>
       <p>Los campos de ruta son enteros de 64 bits obligatorios. En la consulta, un asterisco indica un parámetro obligatorio y «=» indica el valor predeterminado. Los corchetes designan listas. Los nombres de tipos enlazan con su definición y los controladores con su ubicación en el repositorio.</p>
-      <p>Los estados observados corresponden a la muestra histórica de ae182f1. El catálogo de errores explica el alcance de los códigos. Los RF remiten al catálogo de requisitos.</p></main>""").main
+      <p>Los estados observados corresponden a la muestra histórica de ae182f1 salvo cuando la ficha indica otra revisión. El catálogo de errores explica el alcance de los códigos. Los RF remiten al catálogo de requisitos.</p></main>""").main
     for tag in spec['tags']:
         doc.append(html(f'<h2 id="grupo-{publicar.slug(tag["name"])}">{tag["name"]}</h2>'))
         for path, methods in spec['paths'].items():
@@ -168,9 +170,9 @@ def schemas(spec):
     links = ''.join(f'<a href="#dto-{k}">{k}</a>' for k in sorted(definitions))
     doc.append(html(f'<div class="index">{links}</div>'))
     for name, schema in sorted(definitions.items()):
-        fields = schema.get('properties', {})
+        variants = schema.get('oneOf', [schema])
         card = html('<article class="shape"></article>').article
-        if len(fields) <= 10:
+        if sum(len(v.get('properties', {})) for v in variants) <= 10:
             card['class'].append('short')
         card.append(html(f'<h3 id="dto-{name}">{name}</h3><p>{escape(schema["description"])}</p>'))
         if schema.get('nullable'):
@@ -179,10 +181,15 @@ def schemas(spec):
             card.append(html('<p>Solo se admiten los campos de la tabla.</p>'))
         elif isinstance(schema.get('additionalProperties'), dict):
             card.append(html('<p>Valor por clave &nbsp; '+typename(schema['additionalProperties'])+'</p>'))
-        if fields:
+        for variant in variants:
+            fields = variant.get('properties', {})
+            if not fields:
+                continue
+            if 'title' in variant:
+                card.append(html(f'<p><b>{escape(variant["title"])}</b></p>'))
             rows = ''
             for key, field in fields.items():
-                marker = '<sup> *</sup>' if key in schema.get('required', []) else ''
+                marker = '<sup> *</sup>' if key in variant.get('required', []) else ''
                 rows += f'<tr><td>{key}{marker}</td><td>{typename(field)}</td><td>{field_rules(field)}</td></tr>'
             card.append(html('<table><thead><tr><th>Campo</th><th>Tipo</th><th>Condiciones y significado</th>'
                              f'</tr></thead><tbody>{rows}</tbody></table>'))
@@ -249,4 +256,4 @@ if __name__ == '__main__':
         publicar.publish('API','FIR-API','Especificación de la API',
             'Guía de integración, permisos, secuencias y referencia de operaciones y mensajes del backend.',
             with_sources([publicar.section('api.md'), operations(spec), schemas(spec)]),
-            edition='1.0-rc.2', date='26 de diciembre de 2026')
+            edition='1.0-rc.3', date='26 de diciembre de 2026')

@@ -2,10 +2,11 @@
   "openapi": "3.0.3",
   "info": {
     "title": "FiruApp · FIR-API",
-    "version": "1.0.0-rc.2",
-    "description": "Contrato del backend 18b742e. Las 88 operaciones agrupan 99 métodos Java. Las URLs de invitación y verificación tienen efecto de escritura. Usar datos de ensayo y mantener las credenciales fuera del contrato. Las respuestas de seguridad o sin contenido pueden llegar sin JSON. Los nombres RF enlazan conceptualmente con docs/catalogo-requisitos.md.",
-    "x-revision": "18b742e",
-    "x-prueba-local": "Muestra histórica de 142 intercambios locales con datos sintéticos en ae182f1. Los recuentos por estado HTTP corresponden a esa revisión. Los ejemplos de vistas nuevas son ilustrativos."
+    "version": "1.0.0-rc.3",
+    "description": "Contrato del backend 47da9b7. Las 89 operaciones agrupan 100 métodos Java. Las URLs de invitación y verificación tienen efecto de escritura. Usar datos de ensayo y mantener las credenciales fuera del contrato. Las respuestas de seguridad o sin contenido pueden llegar sin JSON. Los nombres RF enlazan conceptualmente con docs/catalogo-requisitos.md.",
+    "x-revision": "47da9b7",
+    "x-prueba-local": "Los recuentos por estado HTTP corresponden a los 142 intercambios históricos de ae182f1, salvo cuando la operación indica su propia revisión de prueba. Los ejemplos son ilustrativos.",
+    "x-revision-prueba-local": "ae182f1"
   },
   "servers": [
     {
@@ -2430,6 +2431,95 @@
         },
         "x-prueba-local": {
           "200": 1
+        }
+      }
+    },
+    "/api/geofences/dashboard": {
+      "get": {
+        "tags": [
+          "Zonas y alertas"
+        ],
+        "summary": "Consultar las zonas activas del panel",
+        "description": "Acceso requerido — Sesión. Incluye las mascotas administrables de la primera página de 50 (primera página global para ADMIN) y las propias o compartidas permanentemente con posición GPS, incluso fuera de esa página. Un permiso temporal por sí solo no concede acceso a estas geometrías. Se devuelven solo zonas habilitadas, sin duplicados, por petId e id ascendentes. La consulta individual por mascota incluye también las zonas desactivadas.",
+        "operationId": "DashboardGeofence_dashboard",
+        "x-controlador": "DashboardGeofenceController",
+        "x-metodos": [
+          "dashboard"
+        ],
+        "x-permiso": "Sesión y visibilidad del panel",
+        "x-requisitos": [
+          "RF-GEO-003",
+          "RF-ACC-004",
+          "RF-LOC-001",
+          "RF-TMP-009"
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de zonas visibles. Puede estar vacía.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DashboardGeofence"
+                  }
+                },
+                "examples": {
+                  "zonas": {
+                    "summary": "Círculo y polígono de una mascota",
+                    "value": [
+                      {
+                        "id": 17,
+                        "petId": 44,
+                        "type": "CIRCLE",
+                        "centerLat": 4.65,
+                        "centerLng": -74.09,
+                        "radiusMeters": 125
+                      },
+                      {
+                        "id": 18,
+                        "petId": 44,
+                        "type": "POLYGON",
+                        "coordinates": [
+                          [
+                            -74.1,
+                            4.64
+                          ],
+                          [
+                            -74.1,
+                            4.66
+                          ],
+                          [
+                            -74.08,
+                            4.65
+                          ],
+                          [
+                            -74.1,
+                            4.64
+                          ]
+                        ]
+                      }
+                    ]
+                  },
+                  "vacia": {
+                    "summary": "Sin zonas visibles",
+                    "value": []
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          }
+        },
+        "x-revision-prueba-local": "47da9b7",
+        "x-prueba-local": {
+          "200": 6,
+          "403": 1
         }
       }
     },
@@ -6474,7 +6564,7 @@
       },
       "ApiError": {
         "type": "object",
-        "description": "Mensaje de error de ApiExceptionHandler o de la recuperación de errores de PetListController. Algunas respuestas HTTP pueden carecer de cuerpo.",
+        "description": "Mensaje de error de la API. Algunas respuestas HTTP pueden carecer de cuerpo.",
         "required": [
           "error"
         ],
@@ -6587,6 +6677,114 @@
             "nullable": true
           }
         }
+      },
+      "DashboardGeofence": {
+        "description": "Zona habilitada para el mapa. Cada objeto incluye únicamente los campos de su tipo. El cliente asocia la zona a la mascota por petId.",
+        "oneOf": [
+          {
+            "title": "CIRCLE",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "petId",
+              "type",
+              "centerLat",
+              "centerLng",
+              "radiusMeters"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "petId": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "CIRCLE"
+                ]
+              },
+              "centerLat": {
+                "type": "number",
+                "format": "double"
+              },
+              "centerLng": {
+                "type": "number",
+                "format": "double"
+              },
+              "radiusMeters": {
+                "type": "number",
+                "format": "double",
+                "minimum": 0,
+                "exclusiveMinimum": true,
+                "description": "Radio en metros."
+              }
+            }
+          },
+          {
+            "title": "POLYGON",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "petId",
+              "type",
+              "coordinates"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "petId": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "POLYGON"
+                ]
+              },
+              "coordinates": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "example": [
+                  [
+                    -74.08,
+                    4.61
+                  ],
+                  [
+                    -74.08,
+                    4.63
+                  ],
+                  [
+                    -74.06,
+                    4.62
+                  ],
+                  [
+                    -74.08,
+                    4.61
+                  ]
+                ],
+                "description": "Anillo exterior cerrado. Cada vértice es un par [longitud, latitud].",
+                "minItems": 4
+              }
+            }
+          }
+        ]
       },
       "DashboardPet": {
         "type": "object",
