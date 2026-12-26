@@ -38,19 +38,6 @@ public class PetController {
         this.petService = petService;
     }
 
-    @GetMapping("/locations")
-    public List <LocationDTO> findLastLocationsByUserId ( Authentication authentication){
-        return petService.findLastLocationsForCurrentUser(authentication);
-    }
-
-    @GetMapping
-    public List<PetDto> list(
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "50") int size,
-            Authentication authentication) {
-        return petService.listForCurrentUser(authentication, page, size);
-    }
-
     @GetMapping("/{id}")
     public ResponseEntity<PetDto> getById(@PathVariable Long id, Authentication authentication) {
         return ResponseEntity.ok(petService.getForCurrentUser(id, authentication));

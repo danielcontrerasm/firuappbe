@@ -1,12 +1,16 @@
 package com.example.pettracker.repository;
 
 import com.example.pettracker.entity.DogWalkPosition;
+import jakarta.persistence.QueryHint;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
+import org.hibernate.jpa.HibernateHints;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 
 public interface DogWalkPositionRepository extends JpaRepository<DogWalkPosition, Long> {
@@ -29,17 +33,21 @@ public interface DogWalkPositionRepository extends JpaRepository<DogWalkPosition
             """)
     List<DogWalkPosition> findLatestByDogWalkIds(@Param("dogWalkIds") List<Long> dogWalkIds);
 
+    record WalkPoint(Long petId, Long walkId, Instant recordedAt, double latitude, double longitude) {}
+
+    @QueryHints(@QueryHint(name = HibernateHints.HINT_FETCH_SIZE, value = "256"))
     @Query("""
-            SELECT position
+            SELECT NEW com.example.pettracker.repository.DogWalkPositionRepository$WalkPoint(
+                dogWalk.pet.id, dogWalk.id, position.recordedAt, position.latitude, position.longitude)
             FROM DogWalkPosition position
-            JOIN FETCH position.dogWalk dogWalk
-            WHERE dogWalk.pet.id = :petId
+            JOIN position.dogWalk dogWalk
+            WHERE dogWalk.pet.id IN :petIds
               AND position.recordedAt >= :from
               AND position.recordedAt < :to
-            ORDER BY dogWalk.id ASC, position.recordedAt ASC
+            ORDER BY dogWalk.id, position.recordedAt, position.id
             """)
-    List<DogWalkPosition> findByPetIdAndRecordedAtBetweenOrderByWalkAndTime(
-            @Param("petId") Long petId,
+    Stream<WalkPoint> streamWalkPoints(
+            @Param("petIds") List<Long> petIds,
             @Param("from") Instant from,
             @Param("to") Instant to
     );

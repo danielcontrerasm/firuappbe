@@ -5,11 +5,14 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 @Service
+@Slf4j
 public class HttpRequestMetricsService extends OncePerRequestFilter {
 
     private final AtomicLong totalRequests = new AtomicLong();
@@ -23,6 +26,10 @@ public class HttpRequestMetricsService extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
+        boolean list = "GET".equals(request.getMethod()) && ("/api/pets".equals(request.getRequestURI())
+                || "/api/pets/locations".equals(request.getRequestURI())
+                || "/api/pets/walk-distance/week".equals(request.getRequestURI()));
+        long start = list ? System.nanoTime() : 0;
         totalRequests.incrementAndGet();
         inFlightRequests.incrementAndGet();
         try {
@@ -30,6 +37,12 @@ public class HttpRequestMetricsService extends OncePerRequestFilter {
         } finally {
             inFlightRequests.decrementAndGet();
             recordStatus(response.getStatus());
+            if (list) {
+                long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                var event = elapsed >= 1000 || response.getStatus() >= 500 ? log.atWarn() : log.atDebug();
+                event.log("pet_list path={} compact={} status={} elapsedMs={}", request.getRequestURI(),
+                        "compact".equals(request.getParameter("view")), response.getStatus(), elapsed);
+            }
         }
     }
 

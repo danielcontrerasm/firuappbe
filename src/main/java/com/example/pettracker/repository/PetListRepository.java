@@ -1,0 +1,160 @@
+package com.example.pettracker.repository;
+
+import com.example.pettracker.dto.MapPoint;
+import com.example.pettracker.service.NeighborhoodLookupService.Address;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/** Read only the authorized page and one indexed fix per pet. Never select image_data. */
+@Repository
+public class PetListRepository {
+    private static final String PERMANENT = """
+            SELECT id FROM pet WHERE owner_id = :userId
+            UNION
+            SELECT pet_id FROM pet_authorized_users WHERE user_id = :userId
+            """;
+
+    // Match TemporaryPetAccessService's inclusive local schedule at one instant.
+    private static final String USER_PAGE = """
+            WITH permanent AS (%s), grants AS (
+                SELECT id, true AS permanent, true AS can_locate, true AS can_history FROM permanent
+                UNION ALL
+                SELECT pet_id, false, can_view_location, can_view_history FROM temporary_pet_access
+                WHERE user_id = :userId AND active AND revoked_at IS NULL AND accepted_at IS NOT NULL
+                  AND :now BETWEEN starts_at AND expires_at
+                  AND (recurring IS NOT TRUE OR (
+                      :day = ANY(string_to_array(recurring_days, ','))
+                      AND :clock BETWEEN recurring_start_time AND recurring_end_time
+                  ))
+            )
+            SELECT id, bool_or(can_locate) AS can_locate, bool_or(can_history) AS can_history,
+                   bool_or(permanent) AS permanent FROM grants
+            GROUP BY id ORDER BY bool_or(permanent) DESC, id
+            LIMIT :size OFFSET :offset
+            """.formatted(PERMANENT);
+
+    private static final String ADMIN_PAGE = """
+            SELECT id, true AS can_locate, true AS can_history, true AS permanent
+            FROM pet ORDER BY id LIMIT :size OFFSET :offset
+            """;
+
+    private static final String ADDRESS = """
+            l.city, l.address, l.neighborhood, l.comuna, l.neighborhood_resolved, l.neighborhood_source
+            """;
+
+    private static final String PET_DETAILS = """
+            , p.age, p.weight, p.imei, p.terminal_id, p.created_at, p.image_content_type,
+              u.id AS owner_id, u.name AS owner_name, u.email AS owner_email
+            """;
+
+    private static final String PETS = """
+            SELECT p.id, p.name, p.type, p.race, p.status, l.latitude, l.longitude, %s %s
+            FROM (%s) page
+            JOIN pet p ON p.id = page.id
+            %s
+            LEFT JOIN LATERAL (
+                SELECT latitude, longitude, city, address, neighborhood, comuna,
+                       neighborhood_resolved, neighborhood_source
+                FROM location WHERE page.can_locate AND pet_id = page.id
+                ORDER BY timestamp DESC, id DESC LIMIT 1
+            ) l ON true
+            ORDER BY page.permanent DESC, page.id
+            """;
+
+    private static final String LOCATIONS = """
+            SELECT p.id AS pet_id, p.name, l.id, l.latitude, l.longitude, l.timestamp,
+                   l.battery_percent, l.battery_voltage %s
+            FROM (%s) visible
+            JOIN pet p ON p.id = visible.id
+            JOIN LATERAL (
+                SELECT id, latitude, longitude, timestamp, battery_percent, battery_voltage %s
+                FROM location WHERE pet_id = visible.id
+                ORDER BY timestamp DESC, id DESC LIMIT 1
+            ) l ON true
+            ORDER BY p.id
+            """;
+
+    private final JdbcClient jdbc;
+
+    public PetListRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public record Details(Integer age, Double weight, String imei, String terminalId, Instant createdAt,
+                          Long ownerId, String ownerName, String ownerEmail, boolean hasImage) {}
+
+    public record PetRow(long id, String name, String type, String race, String status, Details details,
+                         Double latitude, Double longitude, Address address) {}
+
+    public record LocationRow(MapPoint point, Address address) {}
+
+    public record Page(long userId, boolean admin, OffsetDateTime now, int size, long offset) {
+        private String sql() {
+            return admin ? ADMIN_PAGE : USER_PAGE;
+        }
+    }
+
+    private JdbcClient.StatementSpec queryPage(String sql, Page page) {
+        JdbcClient.StatementSpec query = jdbc.sql(sql).param("size", page.size()).param("offset", page.offset());
+        if (!page.admin()) {
+            query.param("userId", page.userId()).param("now", page.now())
+                    .param("day", page.now().getDayOfWeek().name()).param("clock", page.now().toLocalTime());
+        }
+        return query;
+    }
+
+    public List<Long> historyIds(Page page) {
+        String sql = "SELECT id FROM (%s) page WHERE can_history".formatted(page.sql());
+        return queryPage(sql, page).query(Long.class).list();
+    }
+
+    public List<PetRow> pets(Page page, boolean compact) {
+        String sql = PETS.formatted(ADDRESS, compact ? "" : PET_DETAILS, page.sql(),
+                compact ? "" : "LEFT JOIN users u ON u.id = p.owner_id");
+        return queryPage(sql, page).query((rs, index) -> new PetRow(
+                rs.getLong("id"), rs.getString("name"), rs.getString("type"), rs.getString("race"),
+                rs.getString("status"), compact ? null : details(rs), rs.getObject("latitude", Double.class),
+                rs.getObject("longitude", Double.class), address(rs))).list();
+    }
+
+    public List<MapPoint> points(long userId) {
+        return jdbc.sql(LOCATIONS.formatted("", PERMANENT, "")).param("userId", userId)
+                .query((rs, index) -> point(rs)).list();
+    }
+
+    public List<LocationRow> locations(long userId) {
+        String sql = LOCATIONS.formatted(", " + ADDRESS, PERMANENT,
+                ", city, address, neighborhood, comuna, neighborhood_resolved, neighborhood_source");
+        return jdbc.sql(sql).param("userId", userId)
+                .query((rs, index) -> new LocationRow(point(rs), address(rs))).list();
+    }
+
+    private static MapPoint point(ResultSet rs) throws SQLException {
+        LocalDateTime timestamp = rs.getObject("timestamp", LocalDateTime.class);
+        return new MapPoint(rs.getLong("id"), rs.getLong("pet_id"), rs.getDouble("latitude"),
+                rs.getDouble("longitude"), rs.getObject("battery_percent", Integer.class),
+                rs.getObject("battery_voltage", Double.class), rs.getString("name"),
+                timestamp == null ? null : DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(timestamp));
+    }
+
+    private static Address address(ResultSet rs) throws SQLException {
+        return new Address(rs.getString("city"), rs.getString("address"), rs.getString("neighborhood"),
+                rs.getString("comuna"), rs.getObject("neighborhood_resolved", Boolean.class),
+                rs.getString("neighborhood_source"));
+    }
+
+    private static Details details(ResultSet rs) throws SQLException {
+        OffsetDateTime created = rs.getObject("created_at", OffsetDateTime.class);
+        return new Details(rs.getObject("age", Integer.class), rs.getObject("weight", Double.class),
+                rs.getString("imei"), rs.getString("terminal_id"), created == null ? null : created.toInstant(),
+                rs.getObject("owner_id", Long.class), rs.getString("owner_name"), rs.getString("owner_email"),
+                rs.getString("image_content_type") != null);
+    }
+}

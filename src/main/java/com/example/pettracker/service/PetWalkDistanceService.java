@@ -1,17 +1,20 @@
 package com.example.pettracker.service;
 
 import com.example.pettracker.dto.PetWalkDistanceDayDto;
-import com.example.pettracker.entity.DogWalkPosition;
 import com.example.pettracker.repository.DogWalkPositionRepository;
+import com.example.pettracker.repository.DogWalkPositionRepository.WalkPoint;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,57 +35,50 @@ public class PetWalkDistanceService {
 
     @Transactional(readOnly = true)
     public List<PetWalkDistanceDayDto> getWeeklyDistance(Long petId, LocalDate weekStart) {
-        LocalDate startDate = weekStart == null
-                ? LocalDate.now(appTimeService.zoneId()).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                : weekStart;
-        LocalDate endDate = startDate.plusDays(7);
-        ZoneId zoneId = appTimeService.zoneId();
-        Instant from = startDate.atStartOfDay(zoneId).toInstant();
-        Instant to = endDate.atStartOfDay(zoneId).toInstant();
-
-        Map<LocalDate, Double> distanceByDate = new LinkedHashMap<>();
-        for (int day = 0; day < 7; day++) {
-            distanceByDate.put(startDate.plusDays(day), 0.0);
-        }
-
-        List<DogWalkPosition> positions = dogWalkPositionRepository.findByPetIdAndRecordedAtBetweenOrderByWalkAndTime(
-                petId,
-                from,
-                to
-        );
-
-        DogWalkPosition previous = null;
-        for (DogWalkPosition current : positions) {
-            if (previous != null && sameWalk(previous, current)) {
-                LocalDate segmentDate = LocalDate.ofInstant(current.getRecordedAt(), zoneId);
-                if (distanceByDate.containsKey(segmentDate)) {
-                    double segmentKm = distanceKm(
-                            previous.getLatitude(),
-                            previous.getLongitude(),
-                            current.getLatitude(),
-                            current.getLongitude()
-                    );
-                    distanceByDate.computeIfPresent(segmentDate, (date, totalKm) -> totalKm + segmentKm);
-                }
-            }
-            previous = current;
-        }
-
-        List<PetWalkDistanceDayDto> response = new ArrayList<>();
-        distanceByDate.forEach((date, distanceKm) -> response.add(new PetWalkDistanceDayDto(
-                petId,
-                date,
-                date.getDayOfWeek().name(),
-                round(distanceKm)
-        )));
-        return response;
+        return getWeeklyDistances(List.of(petId), weekStart).get(petId);
     }
 
-    private boolean sameWalk(DogWalkPosition first, DogWalkPosition second) {
-        return first.getDogWalk() != null
-                && second.getDogWalk() != null
-                && first.getDogWalk().getId() != null
-                && first.getDogWalk().getId().equals(second.getDogWalk().getId());
+    /** Callers supply only the pets authorized for this week's distance report. */
+    @Transactional(readOnly = true)
+    public Map<Long, List<PetWalkDistanceDayDto>> getWeeklyDistances(List<Long> petIds, LocalDate weekStart) {
+        if (petIds.isEmpty()) {
+            return Map.of();
+        }
+        ZoneId zoneId = appTimeService.zoneId();
+        LocalDate start = weekStart == null
+                ? LocalDate.ofInstant(appTimeService.nowInstant(), zoneId)
+                        .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                : weekStart;
+        Instant from = start.atStartOfDay(zoneId).toInstant();
+        Instant to = start.plusWeeks(1).atStartOfDay(zoneId).toInstant();
+        Map<Long, double[]> totals = new LinkedHashMap<>();
+        petIds.forEach(id -> totals.put(id, new double[7]));
+
+        try (Stream<WalkPoint> points = dogWalkPositionRepository.streamWalkPoints(petIds, from, to)) {
+            Iterator<WalkPoint> iterator = points.iterator();
+            WalkPoint previous = null;
+            while (iterator.hasNext()) {
+                WalkPoint current = iterator.next();
+                if (previous != null && previous.walkId().equals(current.walkId())) {
+                    LocalDate date = LocalDate.ofInstant(current.recordedAt(), zoneId);
+                    int day = (int) ChronoUnit.DAYS.between(start, date);
+                    totals.get(current.petId())[day] += distanceKm(
+                            previous.latitude(), previous.longitude(), current.latitude(), current.longitude());
+                }
+                previous = current;
+            }
+        }
+
+        Map<Long, List<PetWalkDistanceDayDto>> result = new LinkedHashMap<>();
+        totals.forEach((petId, distances) -> {
+            List<PetWalkDistanceDayDto> week = new ArrayList<>(7);
+            for (int day = 0; day < distances.length; day++) {
+                LocalDate date = start.plusDays(day);
+                week.add(new PetWalkDistanceDayDto(petId, date, date.getDayOfWeek().name(), round(distances[day])));
+            }
+            result.put(petId, week);
+        });
+        return result;
     }
 
     private double distanceKm(double lat1, double lon1, double lat2, double lon2) {

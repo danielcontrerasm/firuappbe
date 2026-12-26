@@ -21,9 +21,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -38,7 +35,6 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 @Slf4j
 public class PetService {
-    private static final int MAX_PAGE_SIZE = 100;
     private static final Set<String> ALLOWED_IMAGE_TYPES = Set.of(
             "image/jpeg",
             "image/png",
@@ -95,20 +91,6 @@ public class PetService {
             ImageUploadLimits imageUploadLimits) {
         this(petRepository, gpsIngestionService, currentUserService, userService, locationService,
                 petWalkDistanceService, petMapper, imageUploadLimits, null, null);
-    }
-
-    @Transactional(readOnly = true)
-    public List<LocationDTO> findLastLocationsForCurrentUser(Authentication authentication) {
-        User user = currentUserService.require(authentication);
-        return locationService.findLastLocationsByUserId(user.getId());
-    }
-
-    @Transactional(readOnly = true)
-    public List<PetDto> listForCurrentUser(Authentication authentication, int page, int size) {
-        User user = currentUserService.require(authentication);
-        return listForUser(user, page, size).stream()
-                .map(petMapper::toDtoWithNeighborhood)
-                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -384,7 +366,8 @@ public class PetService {
 
     @Transactional(readOnly = true)
     public List<PetWalkDistanceDayDto> getWeeklyWalkDistance(Long id, LocalDate weekStart, Authentication authentication) {
-        requireAccessiblePet(id, authentication);
+        Pet pet = requireAccessiblePet(id, authentication);
+        requireHistoryAccess(currentUserService.require(authentication), pet);
         return petWalkDistanceService.getWeeklyDistance(id, weekStart);
     }
 
@@ -422,27 +405,6 @@ public class PetService {
         if (user.getRole() == User.Role.ADMIN) return petRepository.findAll();
         return mergePets(petRepository.findAccessibleForUser(user.getId()),
                 petAccessService.currentlyAccessibleTemporaryPets(user));
-    }
-
-    public List<Pet> listForUser(User user, int page, int size) {
-        if (user.getRole() == User.Role.ADMIN) {
-            return petRepository.findAll(pageRequest(page, size)).getContent();
-        }
-        List<Pet> pets = petAccessService == null
-                ? petRepository.findAccessibleForUser(user.getId())
-                : mergePets(petRepository.findAccessibleForUser(user.getId()),
-                petAccessService.currentlyAccessibleTemporaryPets(user));
-        int safePage = Math.max(page, 0);
-        int safeSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
-        int from = Math.min(safePage * safeSize, pets.size());
-        int to = Math.min(from + safeSize, pets.size());
-        return pets.subList(from, to);
-    }
-
-    private Pageable pageRequest(int page, int size) {
-        int safePage = Math.max(page, 0);
-        int safeSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
-        return PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.ASC, "id"));
     }
 
     private List<Pet> mergePets(List<Pet> first, List<Pet> second) {

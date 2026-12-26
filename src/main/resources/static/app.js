@@ -2,6 +2,7 @@ const SEARCH_GROUP_PAGE_SIZE = 50;
 let searchGroupLoadVersion = 0;
 const groupChatLoads = new Map();
 let requestLoadVersion = 0;
+let petLoadVersion = 0;
 let walkPetLoadVersion = 0;
 let walkPetExpiryTimer;
 let expiredWalkRequestId = null;
@@ -168,6 +169,7 @@ async function api(path, options = {}) {
 function setToken(token) {
     if (state.token !== token) {
         requestLoadVersion++;
+        petLoadVersion++;
         state.selectedRequest = null;
         renderRequestDetail();
     }
@@ -176,6 +178,7 @@ function setToken(token) {
 }
 
 function logout() {
+    petLoadVersion++;
     requestLoadVersion++;
     state.token = "";
     groupChatLoads.clear();
@@ -627,8 +630,12 @@ async function dismissAlert(event) {
 }
 
 async function loadPets() {
-    state.pets = await api("/api/pets");
-    await loadPetWalkDistances();
+    const version = ++petLoadVersion;
+    const pets = await api("/api/pets?view=compact");
+    if (version !== petLoadVersion) return;
+    state.pets = pets;
+    state.petWalkDistancesByPetId = pets.length ? null : {};
+    if (pets.length) void loadPetWalkDistances(version);
     renderSearchGroupPetOptions();
     renderPetShareOptions();
     renderTemporaryAccessPetOptions();
@@ -811,17 +818,18 @@ async function exportPetHistory(event) {
     }
 }
 
-async function loadPetWalkDistances() {
-    const entries = await Promise.all(state.pets.map(async (pet) => {
-        try {
-            const distances = await api(`/api/pets/${pet.id}/walk-distance/week`);
-            return [pet.id, distances];
-        } catch (error) {
-            console.warn(error);
-            return [pet.id, []];
-        }
-    }));
-    state.petWalkDistancesByPetId = Object.fromEntries(entries);
+async function loadPetWalkDistances(version) {
+    try {
+        const distances = await api("/api/pets/walk-distance/week");
+        if (version !== petLoadVersion) return;
+        state.petWalkDistancesByPetId = distances;
+        renderPets();
+    } catch (error) {
+        if (version !== petLoadVersion) return;
+        state.petWalkDistancesByPetId = {};
+        console.warn("Weekly distances unavailable", error.status);
+        renderPets();
+    }
 }
 
 async function loadRequests() {
@@ -1201,6 +1209,9 @@ function renderPets() {
 }
 
 function renderPetWeeklyDistanceTable(pet) {
+    if (!state.petWalkDistancesByPetId) {
+        return `<div class="empty-state compact-empty">Cargando distancias…</div>`;
+    }
     const distances = state.petWalkDistancesByPetId[pet.id] || [];
     if (!distances.length) {
         return `<div class="empty-state compact-empty">Sin datos de caminata esta semana.</div>`;

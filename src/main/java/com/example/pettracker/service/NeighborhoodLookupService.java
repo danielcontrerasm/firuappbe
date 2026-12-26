@@ -3,26 +3,64 @@ package com.example.pettracker.service;
 import com.example.pettracker.dto.PetNeighborhoodDto;
 import com.example.pettracker.entity.Location;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import java.text.Normalizer;
+import java.time.Duration;
 import java.util.Locale;
-import org.springframework.beans.factory.annotation.Value;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 @Service
+@EnableConfigurationProperties(NeighborhoodLookupService.NominatimSettings.class)
 public class NeighborhoodLookupService {
+
+    @ConfigurationProperties("geocoding.nominatim")
+    record NominatimSettings(
+            @DefaultValue("https://nominatim.openstreetmap.org") String baseUrl,
+            @DefaultValue("pettracker/1.0") String userAgent,
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("750ms") Duration connectTimeout,
+            @DefaultValue("1500ms") Duration readTimeout) {}
+
+    private record Coordinates(double latitude, double longitude) {}
+
+    public record Address(String city, String displayName, String neighborhood, String district,
+                          Boolean resolved, String source) {
+        private static Address unresolved(String source) {
+            return new Address(null, null, null, null, false, source);
+        }
+    }
 
     private final RestClient restClient;
     private final boolean enabled;
+    private final Cache<Coordinates, Address> addresses = Caffeine.newBuilder()
+            .maximumSize(2_000)
+            .expireAfterWrite(Duration.ofMinutes(15))
+            .build();
 
-    public NeighborhoodLookupService(
-            RestClient.Builder restClientBuilder,
-            @Value("${geocoding.nominatim.base-url:https://nominatim.openstreetmap.org}") String baseUrl,
-            @Value("${geocoding.nominatim.user-agent:pettracker/1.0}") String userAgent,
-            @Value("${geocoding.nominatim.enabled:true}") boolean enabled) {
-        this.restClient = restClientBuilder
-                .baseUrl(baseUrl)
+    @Autowired
+    NeighborhoodLookupService(RestClient.Builder builder, NominatimSettings settings) {
+        this(builder.requestFactory(requestFactory(settings)), settings.baseUrl(), settings.userAgent(), settings.enabled());
+    }
+
+    private static SimpleClientHttpRequestFactory requestFactory(NominatimSettings settings) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(settings.connectTimeout());
+        factory.setReadTimeout(settings.readTimeout());
+        return factory;
+    }
+
+    public NeighborhoodLookupService(RestClient.Builder builder, String baseUrl, String userAgent, boolean enabled) {
+        this.restClient = builder.baseUrl(baseUrl)
                 .defaultHeader(HttpHeaders.USER_AGENT, userAgent)
                 .build();
         this.enabled = enabled;
@@ -32,68 +70,63 @@ public class NeighborhoodLookupService {
         if (location == null) {
             return null;
         }
-        if (!enabled) {
-            return unresolved(location, "reverse-geocoding-disabled");
-        }
-
-        try {
-            JsonNode response = restClient.get()
-                    .uri(uriBuilder -> uriBuilder
-                            .path("/reverse")
-                            .queryParam("format", "jsonv2")
-                            .queryParam("lat", location.getLatitude())
-                            .queryParam("lon", location.getLongitude())
-                            .queryParam("zoom", 18)
-                            .queryParam("addressdetails", 1)
-                            .build())
-                    .retrieve()
-                    .body(JsonNode.class);
-
-            if (response == null) {
-                return unresolved(location, "reverse-geocoding-empty-response");
-            }
-
-            JsonNode address = response.path("address");
-            String neighborhood = firstText(address,
-                    "neighbourhood", "suburb", "quarter", "residential", "borough", "hamlet");
-            String displayName = text(response, "display_name");
-            String district = firstText(address, "city_district", "district");
-            String city = firstText(address, "city", "municipality", "town", "county");
-            if (district == null) {
-                district = extractComunaFromDisplayName(displayName, city, neighborhood);
-            }
-            boolean resolved = isMedellin(city, district) && neighborhood != null;
-
-            return new PetNeighborhoodDto(
-                    location.getPet() == null ? null : location.getPet().getId(),
-                    location.getLatitude(),
-                    location.getLongitude(),
-                    location.getTimestamp() == null ? null : location.getTimestamp().toString(),
-                    neighborhood,
-                    district,
-                    city,
-                    displayName,
-                    "nominatim",
-                    resolved
-            );
-        } catch (Exception exception) {
-            return unresolved(location, "reverse-geocoding-failed");
-        }
-    }
-
-    private PetNeighborhoodDto unresolved(Location location, String source) {
+        Address address = lookup(location.getLatitude(), location.getLongitude());
         return new PetNeighborhoodDto(
                 location.getPet() == null ? null : location.getPet().getId(),
                 location.getLatitude(),
                 location.getLongitude(),
                 location.getTimestamp() == null ? null : location.getTimestamp().toString(),
-                null,
-                null,
-                null,
-                null,
-                source,
-                false
-        );
+                address.neighborhood(), address.district(), address.city(), address.displayName(),
+                address.source(), address.resolved());
+    }
+
+    public Optional<Address> cached(double latitude, double longitude) {
+        return Optional.ofNullable(addresses.getIfPresent(new Coordinates(latitude, longitude)));
+    }
+
+    public Address lookup(double latitude, double longitude) {
+        if (!enabled) {
+            return Address.unresolved("reverse-geocoding-disabled");
+        }
+        try {
+            Address value = addresses.get(new Coordinates(latitude, longitude), this::fetch);
+            return value == null ? Address.unresolved("reverse-geocoding-empty-response") : value;
+        } catch (RestClientException exception) {
+            return Address.unresolved("reverse-geocoding-failed");
+        }
+    }
+
+    private Address fetch(Coordinates coordinates) {
+        JsonNode response = restClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/reverse")
+                        .queryParam("format", "jsonv2")
+                        .queryParam("lat", coordinates.latitude())
+                        .queryParam("lon", coordinates.longitude())
+                        .queryParam("zoom", 18)
+                        .queryParam("addressdetails", 1)
+                        .build())
+                .retrieve()
+                .body(JsonNode.class);
+
+        // A null loader result leaves the key absent so the next request can retry.
+        if (response == null || response.has("error")) {
+            return null;
+        }
+        JsonNode address = response.path("address");
+        String neighborhood = firstText(address,
+                "neighbourhood", "suburb", "quarter", "residential", "borough", "hamlet");
+        String displayName = text(response, "display_name");
+        String district = firstText(address, "city_district", "district");
+        String city = firstText(address, "city", "municipality", "town", "county");
+        if (city == null && displayName == null && neighborhood == null && district == null) {
+            return null;
+        }
+        if (district == null) {
+            district = extractComunaFromDisplayName(displayName, city, neighborhood);
+        }
+        boolean resolved = isMedellin(city, district) && neighborhood != null;
+        return new Address(city, displayName, neighborhood, district, resolved, "nominatim");
     }
 
     private boolean isMedellin(String city, String district) {

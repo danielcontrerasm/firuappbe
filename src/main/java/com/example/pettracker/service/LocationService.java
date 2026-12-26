@@ -79,14 +79,6 @@ public class LocationService {
                 .toList();
     }
 
-    @Transactional
-    public List<LocationDTO> findLastLocationsByUserId(Long userId) {
-        return locationRepository.findLastLocationsByUserId(userId)
-                .stream()
-                .map(this::toDtoWithNeighborhood)
-                .toList();
-    }
-
     @Transactional(readOnly = true)
     public List<LocationDTO> getPetRouteLast3Hours(Long petId) {
         LocalDateTime cutoff = appTimeService.now().minusHours(3);

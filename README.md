@@ -356,8 +356,15 @@ The [API matrix](docs/matriz-trazabilidad-api.md) maps each HTTP operation to it
 | `POST` | `/api/pets/{id}/locations` | Add a manual location |
 | `GET` | `/api/pets/{id}/history/export` | Export CSV (default) or PDF with `format` and optional `from` and `to` (Premium/admin with history access) |
 | `GET` | `/api/pets/{id}/neighborhood` | Resolve the latest neighborhood |
-| `GET` | `/api/pets/{id}/walk-distance/week` | Daily distance from walker positions for a week |
+| `GET` | `/api/pets/{id}/walk-distance/week` | Daily distance from walker positions for a week (requires history access) |
+| `GET` | `/api/pets/walk-distance/week` | Current week by pet ID for the same `page` and `size`, omitting pets without history access |
 | `GET` | `/api/pets/locations` | Latest locations for the current user's pets |
+
+Both list endpoints return the full array by default. Use `GET /api/pets?view=compact` for cards with `id`, `name`, `type`, `race`, `status`, `statusLabel` and `neighborhood`. Pages start at 0 with 50 pets by default and a maximum of 100. Owned and permanently shared pets precede temporary grants, ordered by ID within each group. Admins see all pets by ID. Temporary access without location permission omits geographic information.
+
+Use `GET /api/pets/locations?view=compact` for map points with `id`, `petId`, `petName`, `latitude`, `longitude`, `timestamp`, `batteryPercent` and `batteryVoltage`. Both location views include only owned or permanently shared pets with a fix. The newest timestamp wins, then the highest ID. The compact map skips reverse geocoding.
+
+Lists use stored address fields first. Successful reverse lookups share a local cache by exact coordinates (2,000 entries, 15 minutes). Once one second has elapsed the list only uses cached or stored addresses. A lookup already in progress may take longer. Configure `geocoding.nominatim.connect-timeout` and `geocoding.nominatim.read-timeout` (defaults 750 ms and 1500 ms). Missing addresses can be retried on refresh. The server logs list timings at DEBUG in `HttpRequestMetricsService` and uses WARN for 5xx or requests taking at least one second.
 
 Pet image uploads use `multipart/form-data` with a `pet` JSON part and an optional `image` file part. JPEG, PNG, WebP, and GIF are accepted. The default limit is 20 MB per file and 21 MB for the complete request; configure the limits with `SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE` and `SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE`. Oversized requests return HTTP 413.
 

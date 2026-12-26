@@ -34,19 +34,6 @@ public interface LocationRepository extends JpaRepository<Location, Long> {
             """)
     List<Location> findByUserId(@Param("userId") Long userId);
 
-    @Query(value = """
-    SELECT DISTINCT ON (l.pet_id) l.*
-    FROM location l
-    JOIN pet p ON p.id = l.pet_id
-    WHERE p.owner_id = :userId
-       OR EXISTS (
-           SELECT 1 FROM pet_authorized_users access
-           WHERE access.pet_id = p.id AND access.user_id = :userId
-       )
-    ORDER BY l.pet_id, l.timestamp DESC
-    """, nativeQuery = true)
-    List<Location> findLastLocationsByUserId(@Param("userId") Long userId);
-
     @Query("SELECT l FROM Location l WHERE l.pet.id = :petId AND l.timestamp >= :cutoff ORDER BY l.timestamp ASC")
     List<Location> findPetRouteSince(@Param("petId") Long petId, @Param("cutoff") LocalDateTime cutoff, Pageable pageable);
 
