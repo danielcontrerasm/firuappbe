@@ -40,3 +40,21 @@ test("a late weekly response cannot overwrite a newer empty list", async () => {
     await afterAsyncEvents();
     assert.equal(app.run("Object.keys(state.petWalkDistancesByPetId).length"), 0);
 });
+
+test("signing out clears the group draft and invalidates pending weekly distances", async () => {
+    const pending = deferredResponse();
+    const app = await openApp(url => {
+        if (url.pathname === "/api/pets") return cards;
+        if (url.pathname === "/api/pets/walk-distance/week") return pending.promise;
+    });
+    await app.run('setToken("owner"); loadPets()');
+    app.element("searchGroupForm").fields = { groupName: "Private draft" };
+    assert.equal(app.run("state.petWalkDistancesByPetId"), null);
+    app.run('logout(); setToken("owner")');
+    pending.resolve(week);
+    await afterAsyncEvents();
+    assert.equal(app.run("Object.keys(state.petWalkDistancesByPetId).length"), 0);
+    assert.equal(app.element("petsList").innerHTML, "");
+    assert.deepEqual(app.element("searchGroupForm").fields, {});
+    assert.doesNotMatch(app.element("#searchGroupForm select[name=petId]").innerHTML, /Luna/);
+});

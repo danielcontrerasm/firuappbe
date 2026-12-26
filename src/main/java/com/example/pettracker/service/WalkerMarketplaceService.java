@@ -113,7 +113,7 @@ public class WalkerMarketplaceService {
     }
 
     public WalkerCardResponse createWalkerApplication(WalkerApplicationRequest request) {
-        String email = normalizeEmail(request.getEmail());
+        String email = EmailAddressValidator.requireValid(request.getEmail());
         validateNewUser(email, request.getPassword());
 
         User user = userRepository.save(User.builder()

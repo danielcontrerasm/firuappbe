@@ -269,7 +269,7 @@ test("creator pages through pending requests and an earlier session cannot repla
     await clickButton(app, "show-rejoin-requests", { showRejoinRequests: "17" });
     assert.match(panel.innerHTML, /data-show-rejoin-requests="17" data-pending-page="1"/);
     const load = clickButton(app, "show-rejoin-requests", { showRejoinRequests: "17", pendingPage: "1" });
-    app.run('setToken("new-session")');
+    app.run('setToken("new-session"); state.me = { id: 5, role: "ADMIN" };');
     await app.run("loadSearchGroups()");
     const replacement = mountGroupPanel(app, "rejoin-request-list");
     second.resolve([{ id: 51, volunteerName: "Stale" }]);

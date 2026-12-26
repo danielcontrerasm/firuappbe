@@ -137,11 +137,12 @@ flowchart LR
 
 ### Authentication and authorization
 
-1. `POST /api/auth/register` creates an unverified `USER` account with a BCrypt password hash and attempts to send a 24-hour email confirmation link. If the configured provider fails, the account remains unverified and the response reports `emailSent: false`. `POST /api/auth/resend-verification` replaces the previous token. Open `GET /api/auth/verify-email?token=...` to confirm the address before login.
-2. `POST /api/auth/login` validates the credentials and returns a JWT.
-3. The browser stores the token and sends it as `Authorization: Bearer <token>`.
-4. `JwtAuthFilter` restores the authenticated principal for each protected request.
-5. Each service checks the caller's role, ownership, membership, or active permission for the requested action.
+1. `POST /api/auth/register` creates an unverified `USER` account with a BCrypt password hash and attempts to send a 24-hour email confirmation link. If the configured provider fails, the account remains unverified and the response reports `emailSent: false`. A duplicate registration returns HTTP 409.
+2. `POST /api/auth/resend-verification` returns the same message for any valid email address. A failed resend preserves the current link and its expiration. Open `GET /api/auth/verify-email?token=...` to confirm the address. Each current link can be used once.
+3. `POST /api/auth/login` returns a JWT for a verified account with valid credentials. Invalid credentials return HTTP 401. Valid credentials on an unverified account return HTTP 403.
+4. The browser stores the token and sends it as `Authorization: Bearer <token>`.
+5. `JwtAuthFilter` restores the authenticated principal for each protected request.
+6. Each service checks the caller's role, ownership, membership, or active permission for the requested action.
 
 Roles:
 

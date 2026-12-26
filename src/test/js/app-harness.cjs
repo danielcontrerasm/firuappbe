@@ -46,6 +46,10 @@ class ElementStub {
         this.listeners.set(event, listener);
     }
 
+    reset() {
+        this.fields = {};
+    }
+
     setAttribute() {}
 }
 
@@ -68,7 +72,7 @@ async function openApp(handleRequest) {
             createDocumentFragment: () => new ElementStub(),
             createElement: () => new ElementStub()
         },
-        localStorage: { getItem: () => null, setItem: () => {} },
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
         setInterval: (callback) => pollers.push(callback),
         setTimeout: (callback, delay) => {
             timeouts.set(++timerId, { callback, delay });

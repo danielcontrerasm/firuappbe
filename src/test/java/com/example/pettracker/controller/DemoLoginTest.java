@@ -9,7 +9,9 @@ import com.example.pettracker.service.UserService;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.server.ResponseStatusException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,7 +45,11 @@ class DemoLoginTest {
         when(users.findByEmail("danico411@gmail.com")).thenReturn(Optional.of(
                 User.builder().id(42L).email("danico411@gmail.com").password("stored-hash").build()));
 
-        assertThatThrownBy(() -> controller.login(request())).hasMessage("Invalid credentials");
+        assertThatThrownBy(() -> controller.login(request()))
+                .isInstanceOfSatisfying(ResponseStatusException.class, error -> {
+                    assertThat(error.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+                    assertThat(error.getReason()).isEqualTo("Invalid credentials");
+                });
 
         verifyNoInteractions(demo, jwt);
     }

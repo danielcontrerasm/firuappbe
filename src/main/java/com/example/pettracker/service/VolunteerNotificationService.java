@@ -95,12 +95,15 @@ public class VolunteerNotificationService {
             return;
         }
 
-        String volunteerName = volunteer.getName() == null ? "A volunteer" : volunteer.getName();
-        String petName = pet.getName() == null ? "your pet" : pet.getName();
-        String message = volunteerName + " has joined the volunteer group '" + group.getGroupName()
-                + "' for " + petName + ". Thank you for the help.";
-        String emailBody = "Hello " + (owner.getName() == null ? "" : owner.getName()) + ",\n\n"
-                + message + "\n\nYou can coordinate with the volunteer in FiruApp.";
+        String volunteerName = volunteer.getName();
+        String petName = pet.getName();
+        String ownerName = owner.getName();
+        String greeting = ownerName == null || ownerName.isBlank() ? "Hello," : "Hello " + ownerName + ",";
+        String message = "%s has joined the volunteer group '%s' for %s. Thank you for the help."
+                .formatted(volunteerName == null || volunteerName.isBlank() ? "A volunteer" : volunteerName,
+                        group.getGroupName(), petName == null || petName.isBlank() ? "your pet" : petName);
+        String emailBody = "%s\n\n%s\n\nYou can coordinate with the volunteer in FiruApp."
+                .formatted(greeting, message);
 
         try {
             if (owner.getPhone() != null && !owner.getPhone().isBlank()) {
